@@ -5,9 +5,23 @@ import {
   clipboard,
   dialog,
   ipcMain,
+  nativeImage,
   shell,
   type IpcMainInvokeEvent,
 } from "electron";
+
+function loadAppIcon() {
+  const iconFile =
+    process.platform === "darwin"
+      ? "black-macos-1024.png"
+      : process.platform === "win32"
+        ? "orbit-black-windows.ico"
+        : "black-universal-1024.png";
+  const icon = nativeImage.createFromPath(
+    fileURLToPath(new URL(`../../../assets/prod/${iconFile}`, import.meta.url)),
+  );
+  return icon.isEmpty() ? null : icon;
+}
 
 const orbitUrl = new URL(process.env.ORBIT_WEB_URL ?? "http://127.0.0.1:5173");
 if (
@@ -65,7 +79,7 @@ ipcMain.handle("orbit:terminal-clipboard", (event, ...args: unknown[]) => {
   throw new Error("Invalid terminal clipboard request");
 });
 
-function createMainWindow() {
+function createMainWindow(icon: ReturnType<typeof loadAppIcon>) {
   const window = new BrowserWindow({
     width: 1280,
     height: 820,
@@ -73,6 +87,7 @@ function createMainWindow() {
     minHeight: 450,
     title: "Orbit",
     backgroundColor: "#181818",
+    ...(icon ? { icon } : {}),
     webPreferences: {
       sandbox: true,
       contextIsolation: true,
@@ -104,9 +119,13 @@ function createMainWindow() {
 }
 
 void app.whenReady().then(() => {
-  createMainWindow();
+  const icon = loadAppIcon();
+  if (process.platform === "darwin" && icon) {
+    app.dock?.setIcon(icon);
+  }
+  createMainWindow(icon);
   app.on("activate", () => {
-    if (BrowserWindow.getAllWindows().length === 0) createMainWindow();
+    if (BrowserWindow.getAllWindows().length === 0) createMainWindow(icon);
   });
 });
 app.on("window-all-closed", () => {
