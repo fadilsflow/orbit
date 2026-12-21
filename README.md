@@ -7,7 +7,7 @@ Lean, fully owned **Agentic Development Environment & Project Control Center** b
 | Path                      | Purpose                                                                                           |
 | ------------------------- | ------------------------------------------------------------------------------------------------- |
 | `apps/desktop`            | Thin Electron shell (`sandbox: true`, `contextIsolation: true`, `nodeIntegration: false`)         |
-| `apps/server`             | Local ADE runtime (Effect HTTP/WS, `node:sqlite`, Git/PTY/coding-agent orchestration)             |
+| `apps/server`             | Local ADE runtime (Effect HTTP/WS, `node:sqlite`, `node-pty`, Git — runs official CLIs in PTYs)   |
 | `apps/api`                | Central Control Plane (100% Effect HTTP, PostgreSQL-ready via `@effect/sql-pg`, fail-closed RBAC) |
 | `apps/web`                | React 19 + Vite+ + Tailwind v4 + Base UI + TanStack Router UI                                     |
 | `packages/contracts`      | Shared Effect `Schema` domain models, metrics, and fail-closed RBAC permission registry           |

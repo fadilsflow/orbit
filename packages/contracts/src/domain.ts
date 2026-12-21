@@ -9,6 +9,15 @@ export type TaskStatus = typeof TaskStatus.Type;
 export const ReadinessStatus = Schema.Literals(["pending", "verified", "failed", "not_applicable"]);
 export type ReadinessStatus = typeof ReadinessStatus.Type;
 
+export const TerminalPreset = Schema.Literals(["shell", "claude", "codex", "opencode", "custom"]);
+export type TerminalPreset = typeof TerminalPreset.Type;
+
+export const TerminalSessionStatus = Schema.Literals(["running", "idle", "exited", "error"]);
+export type TerminalSessionStatus = typeof TerminalSessionStatus.Type;
+
+export const SplitDirection = Schema.Literals(["horizontal", "vertical"]);
+export type SplitDirection = typeof SplitDirection.Type;
+
 export const HealthResponse = Schema.Struct({
   service: Schema.Literals(["orbit-server", "orbit-api"]),
   status: Schema.Literals(["ok"]),
@@ -26,6 +35,12 @@ export const Project = Schema.Struct({
   createdAt: Schema.String,
 });
 export type Project = typeof Project.Type;
+
+export const CreateProjectRequest = Schema.Struct({
+  name: Schema.String,
+  repoPath: Schema.String,
+});
+export type CreateProjectRequest = typeof CreateProjectRequest.Type;
 
 export const Task = Schema.Struct({
   id: Schema.String,
@@ -45,16 +60,129 @@ export const ReadinessCheck = Schema.Struct({
 });
 export type ReadinessCheck = typeof ReadinessCheck.Type;
 
-export const SessionSummary = Schema.Struct({
+export const TerminalSession = Schema.Struct({
   id: Schema.String,
   projectId: Schema.String,
-  provider: Schema.Literals(["codex", "claude", "generic-cli"]),
   title: Schema.String,
-  status: Schema.Literals(["idle", "running", "awaiting_approval", "stopped"]),
+  preset: TerminalPreset,
+  command: Schema.NullOr(Schema.String),
+  cwd: Schema.String,
+  worktreePath: Schema.NullOr(Schema.String),
+  branch: Schema.NullOr(Schema.String),
+  status: TerminalSessionStatus,
+  exitCode: Schema.NullOr(Schema.Number),
   linkedTaskId: Schema.NullOr(Schema.String),
+  createdAt: Schema.String,
   updatedAt: Schema.String,
 });
-export type SessionSummary = typeof SessionSummary.Type;
+export type TerminalSession = typeof TerminalSession.Type;
+
+export const CreateTerminalSessionRequest = Schema.Struct({
+  projectId: Schema.String,
+  title: Schema.optional(Schema.String),
+  preset: TerminalPreset,
+  command: Schema.optional(Schema.NullOr(Schema.String)),
+  worktreePath: Schema.optional(Schema.NullOr(Schema.String)),
+  branch: Schema.optional(Schema.NullOr(Schema.String)),
+  linkedTaskId: Schema.optional(Schema.NullOr(Schema.String)),
+  cols: Schema.optional(Schema.Number),
+  rows: Schema.optional(Schema.Number),
+});
+export type CreateTerminalSessionRequest = typeof CreateTerminalSessionRequest.Type;
+
+export const UpdateTerminalSessionRequest = Schema.Struct({
+  title: Schema.optional(Schema.String),
+  linkedTaskId: Schema.optional(Schema.NullOr(Schema.String)),
+});
+export type UpdateTerminalSessionRequest = typeof UpdateTerminalSessionRequest.Type;
+
+export const SplitPaneLeaf = Schema.Struct({
+  type: Schema.Literal("leaf"),
+  paneId: Schema.String,
+  sessionId: Schema.String,
+});
+export type SplitPaneLeaf = typeof SplitPaneLeaf.Type;
+
+export interface SplitPaneBranch {
+  readonly type: "split";
+  readonly splitId: string;
+  readonly direction: SplitDirection;
+  readonly ratio: number;
+  readonly first: SplitLayoutNode;
+  readonly second: SplitLayoutNode;
+}
+
+export type SplitLayoutNode = SplitPaneLeaf | SplitPaneBranch;
+
+export const SplitLayoutNode: Schema.Codec<SplitLayoutNode> = Schema.Union([
+  SplitPaneLeaf,
+  Schema.Struct({
+    type: Schema.Literal("split"),
+    splitId: Schema.String,
+    direction: SplitDirection,
+    ratio: Schema.Number,
+    first: Schema.suspend((): Schema.Codec<SplitLayoutNode> => SplitLayoutNode),
+    second: Schema.suspend((): Schema.Codec<SplitLayoutNode> => SplitLayoutNode),
+  }),
+]);
+
+export const TerminalClientFrame = Schema.Union([
+  Schema.Struct({
+    type: Schema.Literal("input"),
+    sessionId: Schema.String,
+    data: Schema.String,
+  }),
+  Schema.Struct({
+    type: Schema.Literal("resize"),
+    sessionId: Schema.String,
+    cols: Schema.Number,
+    rows: Schema.Number,
+  }),
+  Schema.Struct({
+    type: Schema.Literal("ack"),
+    sessionId: Schema.String,
+    sequence: Schema.Number,
+  }),
+  Schema.Struct({
+    type: Schema.Literal("attach"),
+    sessionId: Schema.String,
+    lastSequence: Schema.optional(Schema.Number),
+  }),
+  Schema.Struct({
+    type: Schema.Literal("detach"),
+    sessionId: Schema.String,
+  }),
+]);
+export type TerminalClientFrame = typeof TerminalClientFrame.Type;
+
+export const TerminalServerFrame = Schema.Union([
+  Schema.Struct({
+    type: Schema.Literal("output"),
+    sessionId: Schema.String,
+    sequence: Schema.Number,
+    data: Schema.String,
+  }),
+  Schema.Struct({
+    type: Schema.Literal("snapshot"),
+    sessionId: Schema.String,
+    sequence: Schema.Number,
+    data: Schema.String,
+    truncated: Schema.Boolean,
+  }),
+  Schema.Struct({
+    type: Schema.Literal("status"),
+    sessionId: Schema.String,
+    status: TerminalSessionStatus,
+    exitCode: Schema.NullOr(Schema.Number),
+  }),
+  Schema.Struct({
+    type: Schema.Literal("error"),
+    sessionId: Schema.NullOr(Schema.String),
+    code: Schema.String,
+    message: Schema.String,
+  }),
+]);
+export type TerminalServerFrame = typeof TerminalServerFrame.Type;
 
 export interface ProjectMetrics {
   readonly reportedProgress: number;

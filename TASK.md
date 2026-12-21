@@ -1,4 +1,4 @@
-# Orbit Implementation Backlog (Lean 100% Effect Monorepo)
+# Orbit Implementation Backlog (Terminal-First ADE + Control Center)
 
 Unchecked items are unverified. Work in vertical slices; keep `vp run check`, `vp test run`, and `vp run build` green at every step.
 
@@ -6,20 +6,24 @@ Unchecked items are unverified. Work in vertical slices; keep `vp run check`, `v
 
 - [x] Lean pnpm + Vite+ (`vp`) + `@effect/tsgo` monorepo (`apps/{server,api,web,desktop}`, `packages/{contracts,client-runtime,shared,ui}`)
 - [x] Orbit icon set (`assets/{prod,dev,nightly}`, `logo.svg`, `apps/web/public/*`)
-- [x] Core `@orbit/contracts` schemas, project metrics (`N/A` on zero denominator), and fail-closed RBAC registry with `@effect/vitest` tests
-- [x] `@orbit/server` Effect HTTP `/api/health` + `node:sqlite` WAL store & v1 migration with test
-- [x] `@orbit/api` Effect HTTP `/api/health` + fail-closed RBAC check endpoint
+- [x] Terminal-first `@orbit/contracts` schemas (`Project`, `TerminalSession`, `SplitLayoutNode`, `TerminalClientFrame`/`TerminalServerFrame`), project metrics (`N/A` on zero denominator), and fail-closed RBAC registry with tests
+- [x] `@orbit/server` HTTP `/api/health` + `node:sqlite` WAL store (`projects`, `terminal_sessions`) with test
+- [x] `@orbit/api` HTTP `/api/health` + fail-closed RBAC check endpoint
 - [x] `@orbit/web` React 19 + Tailwind v4 + Orbit shell showing live `@orbit/server` health
 - [x] `@orbit/desktop` thin secure Electron shell (`sandbox`, `contextIsolation`, no `nodeIntegration`)
 
-## Phase 01 — Core Local ADE (`@orbit/server` + `@orbit/web`)
+## Phase 01 — Terminal-First ADE (Orca-Style Workspace)
 
-- [ ] Local project registry & repository detection (SQLite persistence + REST/WS RPC)
-- [ ] PTY terminal manager (`node-pty` + `xterm.js` WebGL fallback + bounded buffers)
-- [ ] Git status, diff (`@pierre/diffs`), file tree (`@pierre/trees`), and worktrees
-- [ ] Provider registry: Codex App Server, Claude Code Agent SDK, and generic CLI/ACP
-- [ ] Structured session chat, lifecycle, parallel sessions, approvals, history, reconnect/resume
-- [ ] Session notes & next action
+- [ ] Migrate `@orbit/server` to `effect/http` + WebSocket terminal streaming (`TerminalClientFrame` / `TerminalServerFrame`)
+- [ ] `node-pty` Terminal Manager with `Scope` cleanup, bounded output buffers, replay snapshot, ack backpressure, resize, and graceful exit handling
+- [ ] Local project registry CRUD + Git branch/worktree detection & creation
+- [ ] `@xterm/xterm` + addons (`fit`, `webgl`, `web-links`, `search`, `serialize`, `unicode11`) in `@orbit/web` (outside React state)
+- [ ] Orca-style **Projects → Sessions sidebar** (collapsible projects, live status dots, create session with presets `shell` / `claude` / `codex` / `opencode` / `custom`, rename, close, search/filter, linked task badge)
+- [ ] Orca-style **Split Terminal panes** (recursive `SplitLayoutNode`, Split Right / Split Down, pointer-drag divider resize, focus navigation, maximize/restore pane, close pane, drag-to-reorder/split, persisted layout per project)
+- [ ] Git status & diff panel (`@pierre/diffs` + `@pierre/trees`) + session notes & next action
+- [ ] Terminal scrollback persistence across restart & live reconnect on renderer reload
+
+> Note: Custom Chat UI and structured provider SDK adapters (Codex App Server JSON-RPC / Claude Agent SDK) are **intentionally removed from scope**. Users run official provider CLIs (`claude`, `codex`, `opencode`, etc.) directly inside Orbit's PTY terminals.
 
 ## Phase 02 — Central Control Plane (`@orbit/api` — 100% Effect + PostgreSQL)
 

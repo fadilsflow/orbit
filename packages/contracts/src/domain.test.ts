@@ -1,7 +1,15 @@
-import { describe, expect, it } from "vite-plus/test";
 import * as Schema from "effect/Schema";
+import { describe, expect, it } from "vite-plus/test";
 
-import { HealthResponse, computeProjectMetrics, formatRatioPercent } from "./domain.ts";
+import {
+  HealthResponse,
+  SplitLayoutNode,
+  TerminalClientFrame,
+  TerminalServerFrame,
+  TerminalSession,
+  computeProjectMetrics,
+  formatRatioPercent,
+} from "./domain.ts";
 
 describe("domain contracts", () => {
   it("decodes a valid HealthResponse", () => {
@@ -14,6 +22,58 @@ describe("domain contracts", () => {
     });
     expect(parsed.service).toBe("orbit-server");
     expect(parsed.status).toBe("ok");
+  });
+
+  it("decodes terminal session, recursive split layout, and WS frames", () => {
+    const session = Schema.decodeUnknownSync(TerminalSession)({
+      id: "sess-1",
+      projectId: "proj-1",
+      title: "Claude CLI",
+      preset: "claude",
+      command: "claude",
+      cwd: "/tmp/orbit",
+      worktreePath: null,
+      branch: "main",
+      status: "running",
+      exitCode: null,
+      linkedTaskId: null,
+      createdAt: "2026-12-21T10:00:00.000Z",
+      updatedAt: "2026-12-21T10:00:00.000Z",
+    });
+    expect(session.preset).toBe("claude");
+
+    const layout = Schema.decodeUnknownSync(SplitLayoutNode)({
+      type: "split",
+      splitId: "split-1",
+      direction: "horizontal",
+      ratio: 0.5,
+      first: { type: "leaf", paneId: "pane-1", sessionId: "sess-1" },
+      second: {
+        type: "split",
+        splitId: "split-2",
+        direction: "vertical",
+        ratio: 0.5,
+        first: { type: "leaf", paneId: "pane-2", sessionId: "sess-2" },
+        second: { type: "leaf", paneId: "pane-3", sessionId: "sess-3" },
+      },
+    });
+    expect(layout.type).toBe("split");
+
+    const clientFrame = Schema.decodeUnknownSync(TerminalClientFrame)({
+      type: "resize",
+      sessionId: "sess-1",
+      cols: 120,
+      rows: 36,
+    });
+    expect(clientFrame.type).toBe("resize");
+
+    const serverFrame = Schema.decodeUnknownSync(TerminalServerFrame)({
+      type: "output",
+      sessionId: "sess-1",
+      sequence: 1,
+      data: "hello",
+    });
+    expect(serverFrame.type).toBe("output");
   });
 
   it("keeps reported progress, completed-task ratio, and readiness ratio separate", () => {

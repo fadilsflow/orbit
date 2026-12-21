@@ -17,6 +17,12 @@
 
 - **Accepted:** `@base-ui/react` + shadcn/ui composition patterns inside `packages/ui` (`@orbit/ui`) with Tailwind v4 semantic tokens. Visual density and layout remain guided by `docs/orbit/reference-prototype.html`. Specialized libraries remain for terminal (`xterm.js`), diffs/trees (`@pierre/diffs`, `@pierre/trees`), drag-and-drop (`@dnd-kit/*`), and rich notes (`@tiptap/react`).
 
+## ADR-002 — Terminal-First ADE (2026-12-21)
+
+- **Context:** Building and maintaining custom Chat UIs and structured SDK/JSON-RPC adapters per coding-agent provider slows iteration and breaks as official CLIs evolve.
+- **Decision (Accepted):** Remove custom Chat UI and structured provider SDK adapters from scope. Orbit's ADE focuses strictly on an **Orca-inspired terminal workspace** (`Projects → Sessions` sidebar + recursive **split terminals** powered by `node-pty` and `@xterm/xterm` WebGL) where developers run official agent CLIs (`claude`, `codex`, `opencode`, etc.) directly inside PTYs.
+- **Reference:** `stablyai/orca` (MIT) serves strictly as an external UX/layout reference; keep Orbit on its lean 100% Effect TS monorepo stack.
+
 ## Superseded archives
 
 - Pre-rework prototype (Bun/Electron/Zod/Radix/Biome, Phases 00–02): `https://github.com/fadilsflow/orbit-legacy` (`52ef28d7`).

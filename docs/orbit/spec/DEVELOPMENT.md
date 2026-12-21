@@ -5,7 +5,7 @@
 ```text
 apps/
   desktop/         # @orbit/desktop — thin Electron shell (sandboxed, no nodeIntegration)
-  server/          # @orbit/server — local ADE server (Effect, node:sqlite, node-pty, Git, providers)
+  server/          # @orbit/server — local ADE server (Effect, node:sqlite, node-pty, Git, terminal WS)
   api/             # @orbit/api — central Control Plane (Effect HTTP, @effect/sql-pg, RBAC, sync)
   web/             # @orbit/web — React 19 + Vite+ + Tailwind v4 + Base UI + TanStack Router
 packages/
