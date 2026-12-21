@@ -17,20 +17,28 @@ Lean, fully owned **Agentic Development Environment & Project Control Center** b
 
 ## Quick Start
 
-Install [Vite+](https://viteplus.dev/guide/) (`vp`), then:
+Install [Vite+](https://viteplus.dev/guide/) and run `vp i`. Start the local runtime and web client in separate terminals.
 
 ```sh
-vp i
 vp run dev:server
 vp run dev:web
 ```
 
-In a second terminal (optional):
+Open `http://127.0.0.1:5173` and add an absolute path to a local project folder. Git worktrees and source control are available when the registered folder is a repository root. Orbit runs the selected shell or agent executable from your PATH. Settings can override each executable and its arguments.
 
-```sh
-vp run dev:api
-vp run dev:desktop
-```
+The optional Electron window uses the same workspace. Run `vp run dev:desktop` while the web client and runtime are running. For a built workspace, run `vp run build`, start `@orbit/server`, and open `http://127.0.0.1:4170` or launch Electron with `ORBIT_WEB_URL=http://127.0.0.1:4170`.
+
+The runtime keeps its SQLite database and Orbit-created worktrees under `~/.orbit`. Set `ORBIT_HOME` before starting the runtime to use a separate data directory. Closing a live pane or tab asks for confirmation before stopping its terminals and deleting their saved history.
+
+In the workspace, `Ctrl+T` opens a shell tab. On macOS, `⌘T` also opens a shell tab, `⌘D` splits right, and `⌘⇧D` splits down. Right-click the terminal or pane header for its actions. Drag the header onto another pane to rearrange it or onto a tab to move it there. Use the Electron window for shortcuts that a browser reserves for its own tabs.
+
+On macOS, press `⌘R` to rename the active tab. Type `exit` or press `Ctrl+D` on an empty shell prompt to close its pane. Its scrollback stays in Session history. Right-click a project and choose **Edit project** to change its label and mark.
+
+In **Settings → Launch presets**, open **Automatic session titles** for Codex, Antigravity, or Claude Code to find the native hook configuration. Once the provider has loaded the hook, Orbit uses the first prompt to title an unnamed session locally. Manual titles take priority.
+
+Each project folder and linked Git worktree has its own terminal tabs and splits. Use the arrows above the sidebar or `⌘⌥←` and `⌘⌥→` to revisit workspaces. Use `⌘⇧[` and `⌘⇧]` to cycle tabs within the current workspace.
+
+The launch picker includes Codex (`codex`) and Antigravity (`agy`). On macOS and Linux, the sidebar also identifies these and other supported agent CLIs when they run in the foreground of an Orbit shell. The command palette offers **Resume Codex**, which opens Codex's terminal picker when you leave the ID empty, and **Resume Antigravity**, which accepts an ID from `agy conversations list`. An explicit ID stays with the local Orbit session for restart.
 
 ## Verification
 

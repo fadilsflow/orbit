@@ -14,14 +14,23 @@ Unchecked items are unverified. Work in vertical slices; keep `vp run check`, `v
 
 ## Phase 01 — Terminal-First ADE (Orca-Style Workspace)
 
-- [ ] Migrate `@orbit/server` to `effect/http` + WebSocket terminal streaming (`TerminalClientFrame` / `TerminalServerFrame`)
-- [ ] `node-pty` Terminal Manager with `Scope` cleanup, bounded output buffers, replay snapshot, ack backpressure, resize, and graceful exit handling
-- [ ] Local project registry CRUD + Git branch/worktree detection & creation
-- [ ] `@xterm/xterm` + addons (`fit`, `webgl`, `web-links`, `search`, `serialize`, `unicode11`) in `@orbit/web` (outside React state)
-- [ ] Orca-style **Projects → Sessions sidebar** (collapsible projects, live status dots, create session with presets `shell` / `claude` / `codex` / `opencode` / `custom`, rename, close, search/filter, linked task badge)
-- [ ] Orca-style **Split Terminal panes** (recursive `SplitLayoutNode`, Split Right / Split Down, pointer-drag divider resize, focus navigation, maximize/restore pane, close pane, drag-to-reorder/split, persisted layout per project)
-- [ ] Git status & diff panel (`@pierre/diffs` + `@pierre/trees`) + session notes & next action
-- [ ] Terminal scrollback persistence across restart & live reconnect on renderer reload
+- [x] Serve the local ADE over Effect HTTP and scoped WebSockets with typed frame validation and loopback origin checks.
+- [x] Run real `node-pty` sessions with 12 ms batching, bounded scrollback, sequence acknowledgements, resize, and POSIX process-group cleanup.
+- [x] Register local projects, detect Git state, and create or safely remove validated worktrees.
+- [x] Render terminal output directly in xterm with fit, WebGL fallback, links, search, serialization, and Unicode 11.
+- [x] Manage projects, worktrees, and sessions from a searchable, filterable sidebar with keyboard navigation and context menus.
+- [x] Split, resize, swap, move, maximize, and restore recursive panes. Save layouts by project and worktree in SQLite, including existing layouts migrated from earlier versions.
+- [x] Open shell tabs and split panes with Orca shortcuts. Edit titles inline, open pane actions by right-clicking, and drag panes within or between tabs. Verify live directory inheritance inside the registered checkout, tab switching, and layout recovery in Chromium.
+- [x] Inspect staged, unstaged, and untracked changes in the Git drawer. Stage, unstage, view read-only diffs, and save local session notes, next actions, and task IDs.
+- [x] Launch presets and quick commands from the command palette. Configure appearance, shortcuts, executables, and local history from Settings.
+- [x] In Chromium, verify Codex and Antigravity presets, provider marks, foreground CLI detection inside a shell, and Codex's native resume picker launch. Verify Antigravity resume arguments with a unit test.
+- [x] Verify sidebar Back and Forward, bracket shortcuts for terminal tabs, and isolated worktree layouts across renderer reload in Chromium.
+- [x] Verify Command+R tab rename in Chromium and Electron, and collapse the pane after shell exit or EOF while retaining history.
+- [x] Verify project label editing and Icon, Emoji, GitHub avatar, and Letters options in Chromium.
+- [x] Verify local prompt-title hooks using provider event payloads, including manual name precedence.
+- [x] Reattach on renderer reload and replay persisted scrollback after a server restart. Restart sessions in their original worktree.
+- [x] Verify the workspace in Chromium at desktop and narrow widths, including the built app. Verify Electron's isolated preload bridge.
+- [x] Match the Orbit prototype's sidebar-first workspace, colors, and icons. Verify Terminal, Control Center, and Settings navigation, sidebar resizing, and the narrow layout in Chromium.
 
 > Note: Custom Chat UI and structured provider SDK adapters (Codex App Server JSON-RPC / Claude Agent SDK) are **intentionally removed from scope**. Users run official provider CLIs (`claude`, `codex`, `opencode`, etc.) directly inside Orbit's PTY terminals.
 

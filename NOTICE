@@ -12,3 +12,15 @@ The full text of the MIT License is preserved in the LICENSE file.
 
 RAXZA Orbit is NOT affiliated with, endorsed by, or maintained by
 T3 Tools, Inc. See TRADEMARK.md for upstream trademark restrictions.
+
+Orca (https://github.com/stablyai/orca) was consulted as an MIT-licensed
+reference for terminal workspace interactions. Orbit implements those
+interactions in its own workspace and runtime. Terminal tab shortcuts and
+header dimensions follow Orca's MIT-licensed keybinding definitions and
+terminal styles (Copyright © 2026 Lovecast Inc.).
+
+Workspace history follows Orca's cursor and forward-entry behavior.
+Provider marks for Codex, Claude Code, OpenCode, and Antigravity are
+adapted from Orca's provider icon components and bundled Antigravity
+favicon (Copyright © 2026 Lovecast Inc.). The marks identify their
+respective CLI products.
