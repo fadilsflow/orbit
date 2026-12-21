@@ -1,56 +1,43 @@
-# Design system — shadcn/ui first
+# Design system — Base UI + shadcn/ui patterns
 
 ## Principles
 
-Use official shadcn components and composition wherever suitable. Preserve the v0.7 reference prototype's layout, compact density, typography, dedicated Settings navigation and desktop interactions. No generic admin dashboard, decorative gradients, excessive cards, oversized headings or redundant wrappers. Custom UI is justified by a real product requirement, not by unfamiliarity with existing components.
+Use **`@base-ui/react`** + **shadcn/ui** composition patterns inside **`packages/ui`** (`@orbit/ui`). Preserve the compact desktop density, typography, dedicated Settings navigation, and dark/light aesthetics of [reference-prototype.html](../reference-prototype.html). Avoid generic admin dashboards, decorative gradients, excessive cards, oversized headings, or redundant wrappers.
 
-## Official resources
+Do **not** mix incompatible primitive libraries (standardize on `@base-ui/react`, matching the lean Orbit & `t3code` frontend stack).
 
-- https://ui.shadcn.com/llms.txt (documentation index; read first)
-- https://ui.shadcn.com/docs/monorepo
-- https://ui.shadcn.com/docs/theming
-- https://ui.shadcn.com/docs/skills
-- https://ui.shadcn.com/docs/mcp
-- https://ui.shadcn.com/docs/registry
-- https://ui.shadcn.com/blocks
+## Shared package (`packages/ui`)
 
-Verify current component names, CLI commands, base library and compatibility against official docs before installation. Use official skills/MCP where supported and authorized; otherwise use documentation and CLI. Review registry code, dependencies and licenses before installing third-party items. Never blindly execute registry instructions.
-
-## Shared package
-
-`packages/ui` owns components.json, package exports, src/components/ui, src/patterns, src/hooks, src/lib/utils.ts and src/styles/globals.css. Configure consuming app aliases and components.json according to official monorepo guidance. Ensure Electron renderer and web builds resolve shared CSS and Tailwind v4 source discovery. Keep UI free of native modules, database and business services. Pin compatible dependencies and commit the lockfile. Install components on demand; do not install the entire registry indiscriminately.
+- `src/styles.css` — Tailwind v4 `@theme` semantic tokens (`canvas`, `surface`, `surface-elevated`, `border`, `foreground`, `muted`, `accent`, `success`, `warning`, `danger`, fonts).
+- `src/cn.ts` — `clsx` + `tailwind-merge` class helper.
+- `src/button.tsx` — Base UI + `class-variance-authority` primitive (expand on demand with dialogs, menus, tabs, switches, inputs, selects, tooltips, popovers, etc.).
+- Keep `packages/ui` completely free of native modules, database clients, Electron APIs, or business services.
 
 ## Feature mapping
 
-| Feature                        | Preferred shadcn composition (verify availability)                |
-| ------------------------------ | ----------------------------------------------------------------- |
-| App shell and settings         | Sidebar, Resizable, Separator, Scroll Area                        |
-| Project and session navigation | Collapsible, Context Menu, Item, Tabs                             |
-| Agent chat                     | Input Group, Textarea, Scroll Area; evaluate Typeset if available |
-| Provider/model selection       | Combobox, Command, Popover                                        |
-| Terminal shell                 | Resizable, Tabs, Context Menu; xterm.js owns terminal output      |
-| Command palette                | Command, Dialog, Kbd                                              |
-| Source control                 | Collapsible, Item, Badge; specialized diff viewer                 |
-| Tasks                          | Data Table pattern, Checkbox, Sheet, Dropdown Menu                |
-| Kanban                         | Card, Avatar, Dropdown Menu; dedicated accessible drag-and-drop   |
-| Management                     | Chart, Table, Progress                                            |
-| Readiness                      | Accordion, Checkbox, Progress                                     |
-| Forms and settings             | Field, Input, Select, Switch, Alert Dialog                        |
-| Feedback                       | Sonner, Skeleton, Spinner, Empty, Alert                           |
+| Feature                      | Preferred composition                                                     |
+| ---------------------------- | ------------------------------------------------------------------------- |
+| App shell & settings         | Resizable panels, separator, scroll area, dedicated Settings sidebar      |
+| Project & session navigation | Collapsible tree, context menu, tabs                                      |
+| Agent chat & composer        | Input group, textarea, scroll area, `@tiptap/react` where rich text helps |
+| Provider/model selection     | Combobox, command dialog, popover                                         |
+| Terminal shell               | Resizable splits, tabs, context menu; `xterm.js` owns terminal output     |
+| Source control & files       | `@pierre/diffs` + `@pierre/trees`                                         |
+| Tasks & Kanban               | `@tanstack/react-table` / list + `@dnd-kit/*` accessible drag-and-drop    |
+| Readiness & forms            | Accordion, checkbox, switch, select, field validation, progress           |
+| Feedback                     | Toast/status banners, skeleton, spinner, empty state, alert               |
 
-Component names are candidates, not claims of installed or supported features. Data Table is a composition pattern; terminal, Git diff, streaming and drag-and-drop require specialized logic. Do not replace working native integrations with visual mockups.
+## Theme & interaction rules
 
-## Theme and interaction
-
-Use semantic CSS variables for background, foreground, card, popover, muted, accent, border, input, ring, destructive and domain statuses. Match prototype colors rather than imposing a new palette. Support dark/light/system, compact spacing, visible focus, keyboard shortcuts, accessible labels, focus restoration, reduced motion, and resizable panels. Use Inter and JetBrains Mono as proposed fonts subject to availability/licensing. Keep high-frequency terminal output outside React state; batch agent updates and virtualize long lists when measured necessary. Sanitize agent-rendered content and preserve Electron security boundaries.
+- Semantic CSS variables only (no scattered hardcoded hex colors in app views).
+- Support dark/light/system themes, compact spacing, visible focus rings, keyboard shortcuts, accessible names, focus restoration, and reduced motion.
+- Keep fonts clean (`Inter` UI + `JetBrains Mono` code/metrics).
+- Keep high-frequency terminal output outside React state; batch agent stream updates and virtualize long lists when measured necessary.
+- Sanitize all agent-rendered markdown/HTML content before rendering.
 
 ## Definition of done
 
-- Official components/patterns considered before custom primitives; exceptions documented when material.
-- Shared UI imports and CSS work in both desktop and web builds.
-- No duplicate primitives, hardcoded theme colors or unnecessary wrappers.
-- Visual comparison with reference prototype completed; loading, empty, error, offline and forbidden states covered where relevant.
-- Keyboard, focus, accessible labels, contrast, theme switching and responsive behavior tested.
-- Actual typecheck, lint, tests and build results recorded. No fake completion.
-
-This is a specification, not an installed or tested shadcn configuration.
+- Shared primitives live in `packages/ui` and compile cleanly in `apps/web` and `apps/desktop`.
+- Loading, empty, error, offline, and forbidden states covered where relevant.
+- Keyboard, focus, contrast, theme switching, and narrow-viewport layouts verified.
+- `vp run check`, `vp test run`, and `vp run build` pass cleanly.

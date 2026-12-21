@@ -1,3 +1,33 @@
 # Security
 
-Better Auth web secure cookies; desktop system browser, PKCE/state, single-use code exchange and revocation (spike required). OS-backed secure storage; disable insecure Linux fallback. Email verification/recovery, device registration/revocation; MFA proposed P1. Roles: Owner workspace governance; Admin members/roles/settings/projects; Manager scoped project planning/tasks/readiness; Developer scoped tasks and own local execution; Viewer scoped read-only. Owner/Admin workspace-wide shared visibility, Manager/Developer/Viewer project membership required. No role grants access to others' private prompts or terminal control. Admin cannot elevate above own authority or modify protected Owner role; prevent removing last Owner. Permission registry resource.action; unknown/missing scope deny. Server validates auth, membership, permission and resource on every request, subscription, file and sync event. Frontend guards UX only. Electron sandbox/contextIsolation true, nodeIntegration false, CSP, restricted navigation, validate IPC sender and payload, sanitize agent content. No raw IPC exposure. Agent presets only if provider enforces them; generic shell has OS rights. Minimize inherited environment. TLS, CSRF/CORS, rate limits, private uploads, redacted logs, SSRF network policy for health checks. Audit append-only application records for sensitive mutations and denied actions; unauthenticated events may have null actor/workspace. Offline local execution remains OS-controlled; central revocation cannot erase local repositories. Shared mutations draft only offline; reauthorize sync. No unresolved critical/high findings before release.
+## Authentication & sessions (Effect-managed, no external Clerk dependency)
+
+- Orbit ships with **no third-party Clerk / T3 Connect relay dependency**.
+- **Central API (`apps/api`):** web uses secure `HttpOnly` / `SameSite` cookies; desktop uses system browser + PKCE/state + single-use code exchange and revocation. OS-backed secure storage only on desktop (disable insecure Linux fallback). Email verification/recovery, device registration/revocation; MFA proposed P1.
+- **Local ADE (`apps/server`):** binds strictly to loopback (`127.0.0.1`) by default; no unauthenticated LAN/public exposure.
+
+## Authorization & RBAC (fail closed)
+
+- Roles defined in `packages/contracts/src/permissions.ts`:
+  - **Owner:** workspace governance, members, projects, tasks, readiness review, own local sessions.
+  - **Admin:** members/roles/settings/projects, tasks, readiness review, own local sessions (cannot elevate above own authority, modify protected Owner role, or remove the last Owner).
+  - **Manager:** scoped project planning, tasks, readiness review.
+  - **Developer:** scoped tasks and own local execution.
+  - **Viewer:** scoped read-only.
+- Owner/Admin have workspace-wide shared visibility; Manager/Developer/Viewer require explicit project membership.
+- **No role grants access to another user's private prompts, source code, or terminal control.**
+- Permission registry uses `resource.action`; any missing role or unknown scope **denies by default** (`hasPermission` returns `false`).
+- Server validates auth, membership, permission, and resource scope on **every** HTTP request, WebSocket subscription, file URL, and sync event. Frontend guards are UX only.
+
+## Desktop & runtime isolation
+
+- Electron: `sandbox: true`, `contextIsolation: true`, `nodeIntegration: false`, CSP, restricted navigation, `setWindowOpenHandler(() => ({ action: "deny" }))`, strict IPC sender & payload validation, no raw IPC exposure.
+- Sanitize all agent-rendered markdown/HTML before display.
+- Agent sandbox presets are only trusted when enforced by the provider CLI/SDK; generic PTY shells carry the user's OS privileges. Minimize inherited environment variables.
+
+## Network, data & audit
+
+- TLS in production, CSRF/CORS protection, rate limiting, private object uploads (presigned URLs), redacted structured logs, and **SSRF network policy** for deployment HTTP health checks.
+- Append-only `audit_logs` for sensitive mutations and denied actions (unauthenticated events may record null actor/workspace).
+- Offline local execution remains OS-controlled; central revocation cannot erase local repositories. Shared mutations remain draft-only while offline and reauthorize on sync.
+- No unresolved critical/high security findings before release.

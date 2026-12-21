@@ -1,7 +1,23 @@
 # Stack
 
-Electron, electron-vite, React 19, TypeScript, Vite, Tailwind v4, shadcn/ui, TanStack Router/Query/Virtual/Table, Zustand, React Hook Form, Lucide, xterm.js with WebGL fallback, node-pty, Node runtime, Git CLI, SQLite (better-sqlite3 candidate), Bun/Hono, PostgreSQL, Drizzle, Better Auth, Zod, Pino, S3-compatible storage, Bun workspaces, Turborepo, Biome, Vitest, Playwright, Docker Compose, Caddy. Pin compatible versions after spike; Electron native ABI rebuild and OS support must be verified. Bun manages workspace tooling, not Electron native runtime.
+Lean **100% Effect TS** monorepo managed with **pnpm** (`catalog:`) and **Vite+ (`vp`)** (`Oxlint` + `Oxfmt` + `vp test` + `vp build`) with **`@effect/tsgo`** type-checking.
+
+| Layer                                             | Technology                                                                                                                                                                          |
+| ------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Toolchain & workspace                             | **pnpm** (`catalog:`), **Vite+ (`vp` 1.9.0)**, **`@effect/tsgo` (0.76.2)**, Node `>=24`                                                                                             |
+| Core paradigm & contracts                         | **Effect 4.2.0** (`effect`, `Schema`, `@effect/platform-node`, `@effect/vitest`)                                                                                                    |
+| Local ADE server (`apps/server`)                  | Node runtime, Effect HTTP / WebSocket RPC (`effect/http`, `effect/rpc`), **`node:sqlite`** (`DatabaseSync`, WAL), `node-pty`, Git CLI, Codex App Server & Claude Agent SDK adapters |
+| Central Control Plane (`apps/api`)                | **100% Effect** (`@effect/platform-node`, `effect/http`), **PostgreSQL** via **`@effect/sql-pg` (4.2.0)**, Effect-managed auth/sessions/RBAC, private S3-compatible object storage  |
+| Shared client runtime (`packages/client-runtime`) | Effect `Schema` decoders, HTTP/WS RPC client, **`@effect/atom-react` (4.2.0)**                                                                                                      |
+| UI (`apps/web`, `packages/ui`)                    | **React 19.3**, **Tailwind v4.3**, **`@base-ui/react`** + shadcn/ui composition, **`@tanstack/react-router`**, Lucide icons                                                         |
+| Specialized ADE/PM UX (added per phase)           | `xterm.js` (WebGL fallback), `@pierre/diffs` & `@pierre/trees`, `@dnd-kit/*` (Kanban & panes), `@tiptap/react` (notes, decisions, composer)                                         |
+| Desktop shell (`apps/desktop`)                    | Thin **Electron 44** shell (`sandbox: true`, `contextIsolation: true`, `nodeIntegration: false`)                                                                                    |
+| Testing & ops                                     | `vp test` (Vitest-compatible), Playwright (web/Electron E2E), Docker Compose, Caddy                                                                                                 |
+
+## Explicitly excluded reference bloat
+
+`pingdotgg/t3code` is used purely as an architectural/UX reference (`fadilsflow/t3code-baseline`). Do **not** pull in `mobile`, `mobile-nitro`, `marketing`, `infra/relay`, Clerk (`@clerk/*`), `gt-i18n`, Rust native helpers, or unused provider/source-control adapters.
 
 ## UI baseline
 
-shadcn/ui is the primary design system, not an optional component library. Use its official React/Vite/Tailwind v4 monorepo setup and CLI, with a shared `packages/ui` package. Choose and pin a compatible component base and versions during foundation; do not mix incompatible primitive implementations. See DESIGN_SYSTEM.md.
+**Base UI (`@base-ui/react`) + shadcn/ui patterns** form the primary design system inside `packages/ui`. Keep primitive implementations consistent (do not mix incompatible Radix/Base UI primitives) and keep Tailwind v4 semantic tokens centered in `packages/ui/src/styles.css`. See [DESIGN_SYSTEM.md](./DESIGN_SYSTEM.md).
