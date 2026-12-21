@@ -32,11 +32,8 @@ const ROLE_PERMISSIONS: Readonly<Record<WorkspaceRole, ReadonlySet<OrbitPermissi
   Viewer: new Set<OrbitPermission>(["project.read"]),
 };
 
-export function hasPermission(
-  role: WorkspaceRole | null | undefined,
-  permission: OrbitPermission | string,
-): boolean {
-  if (!role) return false;
+export function hasPermission(role: WorkspaceRole | null | undefined, permission: string): boolean {
+  if (!role || !Object.hasOwn(ROLE_PERMISSIONS, role)) return false;
   const granted = ROLE_PERMISSIONS[role];
   if (!granted) return false;
   return granted.has(permission as OrbitPermission);

@@ -21,3 +21,9 @@ describe("RBAC permissions (fail closed)", () => {
     expect(hasPermission("Viewer", "task.write")).toBe(false);
   });
 });
+
+it("denies inherited names as unknown roles", () => {
+  expect(hasPermission("constructor" as Parameters<typeof hasPermission>[0], "project.read")).toBe(
+    false,
+  );
+});

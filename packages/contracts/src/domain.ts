@@ -9,7 +9,14 @@ export type TaskStatus = typeof TaskStatus.Type;
 export const ReadinessStatus = Schema.Literals(["pending", "verified", "failed", "not_applicable"]);
 export type ReadinessStatus = typeof ReadinessStatus.Type;
 
-export const TerminalPreset = Schema.Literals(["shell", "claude", "codex", "opencode", "custom"]);
+export const TerminalPreset = Schema.Literals([
+  "shell",
+  "claude",
+  "codex",
+  "antigravity",
+  "opencode",
+  "custom",
+]);
 export type TerminalPreset = typeof TerminalPreset.Type;
 
 export const TerminalSessionStatus = Schema.Literals(["running", "idle", "exited", "error"]);
@@ -77,12 +84,17 @@ export const TerminalSession = Schema.Struct({
 });
 export type TerminalSession = typeof TerminalSession.Type;
 
+export const TerminalResume = Schema.Struct({ id: Schema.NullOr(Schema.String) });
+export type TerminalResume = typeof TerminalResume.Type;
+
 export const CreateTerminalSessionRequest = Schema.Struct({
   projectId: Schema.String,
   title: Schema.optional(Schema.String),
   preset: TerminalPreset,
   command: Schema.optional(Schema.NullOr(Schema.String)),
   worktreePath: Schema.optional(Schema.NullOr(Schema.String)),
+  inheritFromSessionId: Schema.optional(Schema.String),
+  resume: Schema.optional(TerminalResume),
   branch: Schema.optional(Schema.NullOr(Schema.String)),
   linkedTaskId: Schema.optional(Schema.NullOr(Schema.String)),
   cols: Schema.optional(Schema.Number),
@@ -172,6 +184,8 @@ export const TerminalServerFrame = Schema.Union([
   Schema.Struct({
     type: Schema.Literal("status"),
     sessionId: Schema.String,
+    closePane: Schema.optional(Schema.Boolean),
+    title: Schema.optional(Schema.String),
     status: TerminalSessionStatus,
     exitCode: Schema.NullOr(Schema.Number),
   }),
