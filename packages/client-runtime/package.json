@@ -1,0 +1,13 @@
+{
+  "name": "@orbit/client-runtime",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./health": "./src/health.ts"
+  },
+  "dependencies": {
+    "@orbit/contracts": "workspace:*",
+    "effect": "catalog:"
+  }
+}

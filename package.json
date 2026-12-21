@@ -1,0 +1,26 @@
+{
+  "name": "@orbit/monorepo",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev:server": "vp run --filter @orbit/server dev",
+    "dev:api": "vp run --filter @orbit/api dev",
+    "dev:web": "vp run --filter @orbit/web dev",
+    "dev:desktop": "vp run --filter @orbit/desktop dev",
+    "build": "vp run -r build",
+    "check": "effect-tsgo vp check",
+    "test": "vp test run",
+    "fmt": "vp fmt",
+    "fmt:check": "vp fmt --check",
+    "clean": "rm -rf node_modules apps/*/node_modules packages/*/node_modules apps/*/dist packages/*/dist"
+  },
+  "devDependencies": {
+    "@effect/tsgo": "0.76.2",
+    "@types/node": "catalog:",
+    "vite-plus": "catalog:"
+  },
+  "engines": {
+    "node": ">=24.0.0"
+  },
+  "packageManager": "pnpm@12.26.0"
+}

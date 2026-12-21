@@ -1,0 +1,3 @@
+# Architecture
+
+Electron renderer -> restricted preload -> main -> dedicated Node runtime process -> providers, PTY, Git, SQLite. Desktop and web -> HTTPS REST / WSS -> Bun Hono modular monolith -> PostgreSQL and private object storage. Runtime remains independent of Electron. No central shell execution. Central API is authoritative for shared resources; local runtime for processes and private history. Local execution may continue during central outage subject to provider connectivity. Outbox sync sends allowlisted metadata only. One API instance initially; durable event replay in PostgreSQL. No Redis/Kafka/Kubernetes required. Technical spike must prove native modules, provider compatibility and target OS packaging before expansion.

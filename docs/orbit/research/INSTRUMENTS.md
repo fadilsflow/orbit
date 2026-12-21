@@ -1,0 +1,3 @@
+# Instrument preparation
+
+Before study: obtain supervisor/organizational approval as applicable, prepare voluntary informed consent explaining purpose, tasks, duration, data use, withdrawal, confidentiality and contact; select validated Indonesian SUS questionnaire and record source; use observation CSV; define success and meaningful action per scenario before testing. SUS scoring: odd item response minus 1; even item 5 minus response; sum times 2.5. Do not collect private prompts or terminal contents. Store raw data securely outside public Git. This is a preparation checklist, not an approved consent form.

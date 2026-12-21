@@ -1,0 +1,4664 @@
+<!doctype html>
+<html lang="id">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>RAXZA Orbit · Portofolio</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      margin: 0;
+      background: #101114;
+      color: #dedee5;
+      font:
+        14px system-ui,
+        sans-serif;
+      display: flex;
+      height: 100dvh;
+      --line: #2a2b30;
+      --mut: #9c9da9;
+      --accent: #baabff;
+      color-scheme: dark;
+    }
+    button,
+    input {
+      font: inherit;
+      color: inherit;
+      background: none;
+      border: none;
+      outline-offset: 2px;
+    }
+    button {
+      cursor: pointer;
+      border-radius: 6px;
+      padding: 6px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    button:hover {
+      background: #ffffff0d;
+      color: white;
+    }
+    svg {
+      width: 17px;
+      height: 17px;
+      stroke: currentColor;
+      stroke-width: 1.7;
+      fill: none;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+      flex: none;
+    }
+    aside,
+    main {
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
+    }
+    aside {
+      width: 286px;
+      background: #191a1e;
+      border-right: 1px solid var(--line);
+    }
+    main,
+    #tree,
+    #term {
+      flex: 1;
+    }
+    header,
+    footer,
+    .row,
+    label {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    header {
+      height: 62px;
+      flex: none;
+      padding: 0 20px;
+      border-bottom: 1px solid var(--line);
+    }
+    aside header {
+      font-size: 19px;
+      letter-spacing: -0.55px;
+    }
+    header b {
+      font-weight: 620;
+    }
+    .push {
+      margin-left: auto;
+    }
+    .logo {
+      background: var(--accent);
+      width: 29px;
+      height: 29px;
+      border-radius: 9px;
+      display: grid;
+      place-items: center;
+      color: #241954;
+    }
+    .logo svg {
+      width: 24px;
+      height: 24px;
+    }
+    label {
+      margin: 18px 15px 4px;
+      border: 1px solid #33343b;
+      background: #131418;
+      border-radius: 7px;
+      padding: 9px;
+      color: var(--mut);
+    }
+    input {
+      min-width: 0;
+      flex: 1;
+    }
+    label:focus-within {
+      border-color: var(--accent);
+    }
+    label input,
+    #cmd {
+      outline: none;
+    }
+    kbd {
+      font: 12px monospace;
+      color: #a9aab3;
+      border: 1px solid #424349;
+      border-radius: 4px;
+      padding: 1px 5px;
+    }
+    .section {
+      margin: 21px 21px 10px;
+      color: var(--mut);
+      font-size: 12px;
+      letter-spacing: 1.2px;
+      font-weight: 600;
+    }
+    #tree {
+      overflow: auto;
+      padding: 0 11px;
+    }
+    .project {
+      margin: 3px 0 5px;
+      gap: 0;
+    }
+    .project button:first-child {
+      flex: 1;
+      font-weight: 550;
+      padding: 8px;
+    }
+    .project svg,
+    .tools,
+    footer,
+    .dim,
+    header button {
+      color: var(--mut);
+    }
+    .fold svg:first-child {
+      transform: rotate(-90deg);
+    }
+    .sessions {
+      border-left: 1px solid #37373e;
+      margin: 0 0 14px 16px;
+      padding-left: 9px;
+    }
+    .session {
+      height: 37px;
+      padding: 0 10px;
+      width: 100%;
+      color: #b3b3bc;
+      gap: 10px;
+    }
+    .active {
+      background: #353047 !important;
+      color: #d7cdff;
+    }
+    .cut {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      min-width: 0;
+    }
+    .dot {
+      width: 7px;
+      height: 7px;
+      border: 1px solid #888894;
+      border-radius: 100%;
+      flex: none;
+    }
+    .live {
+      background: #6ad9a4;
+      border-color: #6ad9a4;
+    }
+    .session .dot {
+      margin-left: auto;
+    }
+    footer {
+      font-size: 13px;
+      padding: 0 18px;
+      height: 38px;
+      border-top: 1px solid var(--line);
+      gap: 8px;
+    }
+    aside footer {
+      height: 58px;
+    }
+    footer button {
+      padding: 5px 2px;
+    }
+    main header {
+      gap: 13px;
+    }
+    #tabs {
+      display: flex;
+      background: #151619;
+      overflow: auto;
+      border-bottom: 1px solid var(--line);
+      flex: none;
+    }
+    #tabs .row {
+      border-right: 1px solid var(--line);
+      padding: 0 9px;
+      gap: 2px;
+      flex: none;
+      height: 43px;
+    }
+    #tabs .selected {
+      background: #101114;
+      box-shadow: inset 0 2px var(--accent);
+    }
+    .selected svg,
+    .purple {
+      color: var(--accent);
+    }
+    #tabs button {
+      max-width: 218px;
+      font-size: 14px;
+    }
+    #tabs .x svg {
+      width: 14px;
+      color: #9899a4;
+    }
+    #term {
+      overflow: auto;
+      padding: 25px clamp(16px, 3vw, 48px);
+      font:
+        15px/1.65 ui-monospace,
+        "SFMono-Regular",
+        Consolas,
+        monospace;
+      overflow-wrap: anywhere;
+    }
+    #output {
+      white-space: pre-wrap;
+    }
+    .prompt {
+      display: flex;
+      gap: 10px;
+      color: #72d9b0;
+    }
+    #cmd {
+      padding: 0;
+      color: #eee;
+      caret-color: #bfabff;
+      width: 100%;
+    }
+    .green {
+      color: #70ddb0;
+    }
+    .blue {
+      color: #86bcff;
+    }
+    .yellow {
+      color: #efc480;
+    }
+    dialog {
+      width: min(380px, 92vw);
+      background: #1d1e23;
+      border: 1px solid #43434c;
+      border-radius: 12px;
+      padding: 22px;
+      color: #eee;
+    }
+    dialog::backdrop {
+      background: #0009;
+    }
+    dialog input {
+      display: block;
+      width: 100%;
+      padding: 10px;
+      background: #111215;
+      border: 1px solid #494953;
+      border-radius: 6px;
+      margin: 18px 0;
+    }
+    dialog button {
+      padding: 8px 14px;
+    }
+    #ok {
+      background: var(--accent);
+      color: #16131d;
+    }
+    h3 {
+      margin: 0;
+    }
+    p {
+      line-height: 1.6;
+      color: #b9bac6;
+    }
+    .closed {
+      display: none;
+    }
+    #shade {
+      display: none;
+    }
+    .tiny {
+      font-size: 12px;
+      color: #a6a6b2;
+    }
+    #title {
+      font-size: 15px;
+    }
+    .tools {
+      gap: 3px;
+    }
+    #branch {
+      color: #bdb4e4;
+    }
+    #output b {
+      font-weight: 600;
+    }
+    #tabs:empty {
+      display: none;
+    }
+    @media (max-width: 740px) {
+      aside {
+        position: fixed;
+        inset: 0 auto 0 0;
+        z-index: 3;
+        width: min(310px, 88vw);
+      }
+      aside:not(.closed) ~ #shade {
+        display: block;
+        position: fixed;
+        inset: 0;
+        background: #0008;
+        z-index: 2;
+      }
+      .wide {
+        display: none;
+      }
+      header {
+        padding: 0 10px;
+        gap: 5px !important;
+      }
+      #term {
+        font-size: 14px;
+        padding: 16px;
+      }
+      footer {
+        padding: 0 10px;
+      }
+      #tabs button {
+        max-width: 155px;
+      }
+    }
+    [hidden] {
+      display: none !important;
+    }
+    nav {
+      display: flex;
+      gap: 4px;
+      margin: 14px 14px 0;
+      padding: 3px;
+      background: #101114;
+      border-radius: 9px;
+    }
+    nav button {
+      flex: 1;
+      justify-content: center;
+      white-space: nowrap;
+      padding: 8px 4px;
+    }
+    #manager {
+      flex: 1;
+      min-width: 0;
+      overflow: auto;
+    }
+    article {
+      max-width: 1060px;
+      margin: auto;
+      padding: clamp(16px, 4vw, 64px);
+    }
+    h1 {
+      font-size: 26px;
+      letter-spacing: -0.8px;
+    }
+    .primary {
+      background: var(--accent);
+      color: #20172d;
+      font-weight: 600;
+      padding: 10px 14px;
+    }
+    .primary:hover {
+      background: #d0c3ff;
+      color: #17151e;
+    }
+    .filters {
+      border-bottom: 1px solid var(--line);
+      padding: 10px 0 16px;
+      flex-wrap: wrap;
+    }
+    .filters input,
+    .field {
+      background: #131418;
+      border: 1px solid #37383e;
+      border-radius: 7px;
+      padding: 9px 12px;
+    }
+    .filters input {
+      max-width: 240px;
+      flex: 0 1 220px;
+    }
+    .record {
+      padding: 21px 0;
+      border-bottom: 1px solid var(--line);
+      gap: 15px;
+      flex-wrap: wrap;
+    }
+    .record strong {
+      font-size: 16px;
+    }
+    .record p {
+      margin: 5px 0;
+    }
+    .meta {
+      font: 13px monospace;
+      color: #a4a7b3;
+      overflow-wrap: anywhere;
+    }
+    .summary {
+      flex: 1;
+      min-width: 180px;
+      overflow-wrap: anywhere;
+    }
+    .mark {
+      width: 40px;
+      height: 40px;
+      display: grid;
+      place-items: center;
+      border-radius: 10px;
+      color: var(--c);
+      background: color-mix(in srgb, var(--c) 13%, transparent);
+      font-weight: 650;
+    }
+    .outline {
+      border: 1px solid #393941;
+      padding: 8px 12px;
+    }
+    .field,
+    dialog input {
+      width: 100%;
+      margin: 6px 0 14px;
+    }
+    dialog label {
+      display: block;
+      margin: 0;
+      padding: 0;
+      background: none;
+      border: 0;
+    }
+    dialog {
+      width: min(440px, 94vw);
+    }
+    dialog h3 {
+      margin-bottom: 16px;
+    }
+    .danger {
+      color: #ff9999;
+    }
+    .project button:first-child {
+      min-width: 0;
+    }
+    .project button:first-child span {
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    #err {
+      color: #ffa695;
+    }
+    #err:empty {
+      display: none;
+    }
+    @media (max-width: 740px) {
+      .filters input {
+        flex: 1;
+      }
+      .record .row {
+        width: 100%;
+        justify-content: flex-end;
+      }
+      .mark {
+        align-self: flex-start;
+      }
+    }
+    body {
+      font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      background: #111215;
+    }
+    aside {
+      width: 249px;
+      background: #17181c;
+    }
+    nav {
+      background: none;
+      display: grid;
+      padding: 0;
+    }
+    nav button {
+      justify-content: flex-start;
+      padding: 10px 13px;
+      gap: 13px;
+      color: #c4c4cf;
+    }
+    nav button.active {
+      background: #302c43;
+    }
+    .section {
+      margin-top: 24px;
+    }
+    article {
+      padding: 22px clamp(18px, 3vw, 48px) 55px;
+      max-width: 1350px;
+    }
+    h1 {
+      font-size: 27px;
+      letter-spacing: -1px;
+    }
+    h2 {
+      font-size: 21px;
+      letter-spacing: -0.5px;
+      margin: 0;
+      overflow-wrap: anywhere;
+    }
+    .wrap,
+    #groups {
+      flex-wrap: wrap;
+    }
+    .grow {
+      flex: 1;
+      min-width: 0;
+    }
+    .filters {
+      border: 0;
+      padding: 4px 0 22px;
+    }
+    .filters input {
+      flex: 1;
+      min-width: 132px;
+    }
+    #groups {
+      display: flex;
+      gap: 4px;
+    }
+    #groups button {
+      font-size: 13px;
+      color: #b4b5c2;
+      padding: 8px 10px;
+    }
+    #groups button.on {
+      color: #d9ceff;
+      background: #2d2940;
+    }
+    small,
+    .sub {
+      font-size: 12px;
+      color: #abadb9;
+    }
+    #groups small {
+      color: inherit;
+    }
+    #split {
+      display: grid;
+      grid-template-columns: minmax(285px, 36%) minmax(0, 1fr);
+      gap: 22px;
+      align-items: start;
+    }
+    .projectCard,
+    #focus {
+      background: #191a1f;
+      border: 1px solid #303137;
+      border-radius: 12px;
+    }
+    .projectCard {
+      display: block;
+      width: 100%;
+      padding: 17px;
+      margin-bottom: 10px;
+      text-align: left;
+    }
+    .projectCard:hover {
+      background: #212228;
+    }
+    .projectCard.chosen {
+      background: #252234;
+      border-color: #9885eb;
+    }
+    .projectCard strong {
+      display: block;
+      font-size: 15px;
+      text-overflow: ellipsis;
+      overflow: hidden;
+      margin-bottom: 4px;
+    }
+    .sub {
+      margin-top: 16px;
+      gap: 6px;
+    }
+    .mark {
+      flex: none;
+    }
+    .chosen .mark {
+      background: #433963;
+    }
+    #focus {
+      padding: 22px;
+      overflow-wrap: anywhere;
+    }
+    #focus:empty {
+      display: none;
+    }
+    .env {
+      font-size: 13px;
+      color: #c5c7d1;
+      margin: 13px 0 17px;
+      padding-bottom: 18px;
+      border-bottom: 1px solid var(--line);
+    }
+    .timeline {
+      margin: 15px 5px 8px;
+    }
+    .step {
+      border-left: 1px solid #393a44;
+      padding: 0 0 16px 20px;
+      line-height: 1.5;
+      position: relative;
+      white-space: pre-wrap;
+    }
+    .step:last-child {
+      border-color: transparent;
+      padding-bottom: 5px;
+    }
+    .step:before {
+      content: "";
+      width: 7px;
+      height: 7px;
+      background: currentColor;
+      border-radius: 50%;
+      position: absolute;
+      left: -4px;
+      top: 5px;
+    }
+    .step small {
+      color: inherit;
+    }
+    .step div {
+      color: #e5e5ec;
+      margin-top: 3px;
+    }
+    .st0 {
+      color: #86d6bd;
+    }
+    .st1 {
+      color: #eaba7b;
+    }
+    .st2 {
+      color: var(--accent);
+    }
+    .resume {
+      background: #24232d;
+      padding: 14px;
+      border-radius: 9px;
+      margin: 20px 0;
+    }
+    .resume small,
+    .taskName small {
+      display: block;
+      line-height: 1.8;
+    }
+    .task {
+      border-top: 1px solid #303137;
+      padding: 10px 0;
+      gap: 5px;
+    }
+    .taskName {
+      text-align: left;
+      line-height: 1.45;
+      overflow-wrap: anywhere;
+    }
+    .prio {
+      flex: none;
+      width: 5px;
+      height: 15px;
+      border-radius: 2px;
+      background: #828da4;
+    }
+    .p0 {
+      background: #ed907f;
+    }
+    .p1 {
+      background: #e6bf78;
+    }
+    select,
+    textarea {
+      font: inherit;
+      color: inherit;
+      border: 1px solid #3b3b44;
+      background: #1f2026;
+      padding: 9px;
+      border-radius: 7px;
+      max-width: 100%;
+    }
+    textarea {
+      resize: vertical;
+    }
+    .task select {
+      font-size: 13px;
+      padding: 6px;
+    }
+    .k1 {
+      color: #c4b4ff;
+    }
+    .k2 {
+      color: #7ed8b1;
+    }
+    #taskArea {
+      max-width: 1000px;
+    }
+    #taskArea .task {
+      padding: 13px 0;
+    }
+    #contextStrip {
+      padding: 12px 20px;
+      background: #23212e;
+      overflow-wrap: anywhere;
+    }
+    dialog {
+      max-height: 90dvh;
+    }
+    dialog .field {
+      margin-top: 6px;
+    }
+    #manager header {
+      color: #aaaab6;
+    }
+    #manager header b {
+      color: #eee;
+    }
+    #manager {
+      scrollbar-width: thin;
+    }
+    .primary {
+      font-size: 14px;
+    }
+    #manager .tiny {
+      font-size: 13px;
+    }
+    @media (max-width: 1100px) {
+      #split {
+        display: block;
+      }
+      #records {
+        display: flex;
+        overflow: auto;
+        gap: 10px;
+        margin-bottom: 12px;
+      }
+      .projectCard {
+        flex: 0 0 286px;
+      }
+      #focus {
+        scroll-margin: 10px;
+      }
+    }
+    @media (max-width: 740px) {
+      aside {
+        width: min(300px, 88vw);
+      }
+      #focus {
+        padding: 14px;
+      }
+      article {
+        padding: 12px;
+      }
+      h1 {
+        font-size: 22px;
+      }
+      .task {
+        flex-wrap: wrap;
+      }
+      .taskName {
+        flex-basis: 100%;
+      }
+      .task select {
+        margin-left: 20px;
+      }
+      .task button:last-child {
+        margin-left: auto;
+      }
+      .meta {
+        font-size: 12px;
+      }
+      #groups {
+        gap: 1px;
+      }
+      #groups button {
+        padding: 8px 6px;
+      }
+      .filters input {
+        max-width: none;
+      }
+      .resume .grow {
+        min-width: 95px;
+      }
+      h2 {
+        font-size: 18px;
+      }
+      .primary {
+        padding: 10px;
+      }
+      .projectCard {
+        flex-basis: 270px;
+      }
+    }
+    .journal {
+      width: min(660px, 95vw);
+      padding: 26px;
+    }
+    .versions,
+    .hand {
+      display: flex;
+      overflow: auto;
+      gap: 8px;
+      border-bottom: 1px solid var(--line);
+      padding: 10px 0 16px;
+      margin: 10px 0 18px;
+    }
+    .versions button {
+      display: grid;
+      flex: none;
+      text-align: left;
+      padding: 10px 14px;
+      border: 1px solid #43414e;
+    }
+    .warning {
+      background: #3b3022;
+      color: #f5cb8b;
+      padding: 12px;
+      border-radius: 8px;
+      margin: 10px 0;
+      line-height: 1.6;
+      text-align: left;
+    }
+    .hand {
+      padding: 6px 16px;
+      margin: 0;
+    }
+    .journal details {
+      border-top: 1px solid var(--line);
+      padding: 12px 0;
+    }
+    .journal summary {
+      cursor: pointer;
+      color: #c2b7ff;
+    }
+    .editGrid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 0 16px;
+    }
+    .jump {
+      width: 100%;
+      text-align: left;
+      padding: 12px 0;
+      overflow-wrap: anywhere;
+    }
+    .jump small {
+      flex: none;
+    }
+    .journal textarea {
+      line-height: 1.5;
+    }
+    .journal .step div {
+      overflow-wrap: anywhere;
+    }
+    .st3 {
+      color: #9ec6ff;
+    }
+    .projectCard .row strong {
+      max-width: 100%;
+    }
+    @media (max-width: 600px) {
+      .editGrid {
+        grid-template-columns: 1fr;
+      }
+      .journal {
+        padding: 18px;
+      }
+      .hand {
+        padding: 5px;
+      }
+    }
+    body {
+      color-scheme: light;
+      --line: #e7e8ea;
+      --mut: #737680;
+      --accent: #315cdd;
+      background: white;
+      color: #212328;
+      font:
+        14px Inter,
+        -apple-system,
+        BlinkMacSystemFont,
+        "Segoe UI",
+        Arial,
+        sans-serif;
+    }
+    button:hover,
+    .project:hover,
+    #tabs .selected,
+    .session:hover {
+      background: #eceef1;
+      color: #141821;
+    }
+    aside {
+      background: #f7f7f8;
+      width: clamp(235px, 20vw, 292px);
+    }
+    header {
+      height: 54px;
+    }
+    aside header {
+      border: 0;
+    }
+    .logo {
+      background: #22252c;
+      color: white;
+    }
+    .logo svg {
+      width: 21px;
+    }
+    nav {
+      margin: 4px 12px;
+    }
+    nav button,
+    .session,
+    .tools,
+    header button,
+    .dim,
+    footer,
+    .project svg,
+    small,
+    .sub,
+    .tiny,
+    .meta,
+    .section,
+    #manager header,
+    #branch,
+    .task select {
+      color: #676b74;
+    }
+    nav button.active,
+    .active,
+    #groups button.on {
+      background: #e7e8eb;
+      color: #1b1d23;
+    }
+    .section {
+      letter-spacing: 0;
+      font-size: 13px;
+    }
+    .sessions {
+      border-color: #dfdfe3;
+    }
+    .session {
+      height: 33px;
+      font-size: 13px;
+    }
+    .project {
+      border-radius: 7px;
+      margin-top: 7px;
+    }
+    .project.here {
+      background: #e8e9ed;
+    }
+    .project button:first-child {
+      flex: none;
+    }
+    .project button:nth-child(2) {
+      flex: 1;
+      min-width: 0;
+      font-weight: 600;
+    }
+    .project .mark {
+      width: 22px;
+      height: 22px;
+      border-radius: 5px;
+      font-size: 11px;
+    }
+    .dot {
+      width: 6px;
+      height: 6px;
+    }
+    .live {
+      background: #37a47b;
+      border: 0;
+    }
+    aside label,
+    kbd {
+      border: 0;
+      background: #ececef;
+    }
+    aside label {
+      margin: 12px;
+    }
+    kbd {
+      background: white;
+    }
+    dialog,
+    .field,
+    dialog input,
+    select,
+    textarea,
+    .filters input,
+    #tabs,
+    #contextStrip,
+    .resume {
+      background: #fff;
+      color: #27292e;
+      border-color: #dddfe4;
+    }
+    dialog {
+      box-shadow: 0 15px 65px #20253528;
+    }
+    dialog::backdrop {
+      background: #11152045;
+    }
+    .outline {
+      border-color: #dddfe4;
+    }
+    .primary,
+    #ok {
+      background: #24272d;
+      color: white;
+    }
+    .primary:hover,
+    #ok:hover {
+      background: #41444d;
+      color: white;
+    }
+    .purple,
+    .blue,
+    .k1,
+    .st2,
+    .st3 {
+      color: #365ec9;
+    }
+    .yellow,
+    .st1 {
+      color: #a35c13;
+    }
+    .danger {
+      color: #c73845;
+    }
+    .green,
+    .k2,
+    .st0,
+    .prompt {
+      color: #047454;
+    }
+    .warning {
+      background: #fff5e3;
+      color: #8e5311;
+    }
+    .resume,
+    #contextStrip {
+      background: #f4f6fa;
+    }
+    #tabs .selected {
+      box-shadow: none;
+    }
+    #cmd,
+    .step div,
+    #manager header b,
+    p {
+      color: #373b43;
+    }
+    #cmd {
+      caret-color: #222;
+    }
+    .mark {
+      color: color-mix(in srgb, var(--c) 51%, #111);
+      background: color-mix(in srgb, var(--c) 32%, white);
+    }
+    article {
+      max-width: 1310px;
+      padding: 30px clamp(20px, 4vw, 64px) 64px;
+    }
+    #split {
+      display: block;
+    }
+    #records {
+      display: block;
+    }
+    #focus {
+      background: white;
+      border: none;
+      padding: 0;
+    }
+    #manager header {
+      position: sticky;
+      top: 0;
+      background: white;
+      z-index: 1;
+    }
+    h1 {
+      font-size: 28px;
+      margin: 0;
+      letter-spacing: -0.85px;
+    }
+    h2 {
+      font-size: 16px;
+      letter-spacing: -0.25px;
+    }
+    h3 {
+      font-size: 15px;
+    }
+    .pageHead {
+      margin: 7px 0 22px;
+    }
+    .desc {
+      margin: 8px 0 0;
+      line-height: 1.5;
+      color: #696e77;
+    }
+    .modes {
+      display: flex;
+      background: #f2f3f5;
+      padding: 3px;
+      border-radius: 8px;
+    }
+    .modes button {
+      font-size: 13px;
+      padding: 6px 11px;
+    }
+    .modes .yes {
+      background: white;
+      color: #171819;
+      box-shadow: 0 1px 4px #0002;
+    }
+    .tabs3 {
+      display: flex;
+      gap: 24px;
+      overflow: auto;
+      border-bottom: 1px solid var(--line);
+      margin-bottom: 24px;
+    }
+    .tabs3 button {
+      border-radius: 0;
+      padding: 12px 1px;
+      white-space: nowrap;
+      color: #656873;
+      border-bottom: 2px solid transparent;
+    }
+    .tabs3 .under {
+      border-color: #24262c;
+      color: #17181b;
+      font-weight: 600;
+    }
+    .tabs3 button:hover {
+      background: transparent;
+      color: black;
+    }
+    .split3 {
+      display: grid;
+      grid-template-columns: minmax(0, 1.9fr) minmax(255px, 1fr);
+      gap: 32px;
+    }
+    .panel {
+      border: 1px solid var(--line);
+      border-radius: 13px;
+      padding: 21px;
+      min-width: 0;
+    }
+    .panel + .panel {
+      margin-top: 18px;
+    }
+    .stats {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 14px;
+      padding: 0 0 25px;
+    }
+    .stats > div {
+      padding-left: 20px;
+      border-left: 1px solid var(--line);
+      min-width: 0;
+    }
+    .stats > div:first-child {
+      padding: 0;
+      border: 0;
+    }
+    .stats b {
+      display: block;
+      margin-top: 8px;
+      font-size: 17px;
+      overflow-wrap: anywhere;
+      letter-spacing: -0.3px;
+    }
+    .stats small,
+    small {
+      font-size: 13px;
+    }
+    .chip {
+      border-radius: 6px;
+      padding: 5px 9px;
+      font-size: 12px;
+      font-weight: 500;
+      background: #e6f7f0;
+      color: #157655;
+    }
+    .risk {
+      color: #9b5906;
+      background: #fff2d9;
+    }
+    .trend {
+      display: block;
+      width: 100%;
+      height: auto;
+      stroke: none;
+      overflow: visible;
+      margin: 17px 0 6px;
+    }
+    .trend text {
+      fill: #737984;
+      font: 12px system-ui;
+    }
+    .trend circle {
+      cursor: crosshair;
+    }
+    .metric {
+      font-size: 30px;
+      font-weight: 600;
+      letter-spacing: -1px;
+    }
+    .legend {
+      display: inline-block;
+      height: 0;
+      width: 18px;
+      border-top: 3px solid #416dea;
+    }
+    .plan {
+      border-top: 2px dashed #a5acbb;
+    }
+    .quiet {
+      color: #69707e;
+      font-size: 13px;
+      line-height: 1.6;
+    }
+    .label3 {
+      margin: 19px 0 6px;
+      font-weight: 600;
+      font-size: 13px;
+    }
+    .body3 {
+      line-height: 1.6;
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+    }
+    .urlrow {
+      padding: 14px 0;
+      border-bottom: 1px solid var(--line);
+    }
+    .urlrow:last-child {
+      border: 0;
+      padding-bottom: 0;
+    }
+    .urlrow a,
+    .urlrow small {
+      display: block;
+      margin-top: 6px;
+      color: #4565b2;
+      text-decoration: none;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      font-size: 13px;
+    }
+    .urlrow small {
+      color: #737782;
+    }
+    .urlrow a:hover {
+      text-decoration: underline;
+    }
+    .urlrow svg {
+      color: #737782;
+    }
+    .wideRow {
+      display: grid;
+      grid-template-columns: 1.5fr 1fr 1fr 1fr 1fr;
+      gap: 14px;
+      align-items: center;
+      width: 100%;
+      text-align: left;
+      padding: 19px 8px;
+      border-bottom: 1px solid var(--line);
+      border-radius: 0;
+    }
+    .wideRow span {
+      min-width: 0;
+      overflow-wrap: anywhere;
+    }
+    .track {
+      background: #eef0f4;
+      border-radius: 8px;
+      height: 5px;
+      margin-top: 7px;
+      overflow: hidden;
+    }
+    .track div {
+      height: 100%;
+      background: #4773e5;
+    }
+    .panel table {
+      width: 100%;
+      text-align: left;
+      border-collapse: collapse;
+      font-size: 13px;
+    }
+    .panel td,
+    .panel th {
+      padding: 10px 4px;
+      border-bottom: 1px solid var(--line);
+    }
+    .panel summary {
+      cursor: pointer;
+      margin-top: 12px;
+    }
+    .linkEditor {
+      display: grid;
+      grid-template-columns: 30% 1fr auto;
+      gap: 7px;
+      align-items: center;
+    }
+    .linkEditor input {
+      margin: 5px 0;
+    }
+    .panel .row {
+      flex-wrap: wrap;
+    }
+    .owner .sessions,
+    .owner #wsBtn,
+    .owner aside footer,
+    .owner .project button:last-child,
+    .owner .project button:first-child {
+      display: none;
+    }
+    .owner .project {
+      padding: 6px;
+    }
+    .owner .project button:nth-child(2) {
+      padding: 6px;
+    }
+    .owner #tree {
+      margin-bottom: 20px;
+    }
+    .owner .task button:last-child {
+      display: none;
+    }
+    .owner aside .section {
+      margin: 24px 19px 8px;
+    }
+    .owner #manager header {
+      gap: 6px;
+    }
+    .owner .project .mark {
+      height: 26px;
+      width: 26px;
+    }
+    @media (max-width: 1100px) {
+      .split3 {
+        grid-template-columns: 1fr;
+        gap: 18px;
+      }
+      .stats {
+        grid-template-columns: 1fr 1fr;
+      }
+      .stats > div:nth-child(3) {
+        border: 0;
+        padding: 0;
+      }
+      .wideRow {
+        grid-template-columns: 1.3fr 1fr 1fr;
+      }
+      .wideRow span:nth-child(2),
+      .wideRow span:nth-child(5) {
+        display: none;
+      }
+    }
+    @media (max-width: 740px) {
+      aside {
+        width: min(88%, 290px);
+      }
+      article {
+        padding: 15px;
+      }
+      .panel {
+        padding: 15px;
+      }
+      h1 {
+        font-size: 22px;
+      }
+      .pageHead .push {
+        margin-left: 0;
+      }
+      .stats b {
+        font-size: 15px;
+      }
+      .wideRow {
+        grid-template-columns: 1.5fr 1fr;
+      }
+      .wideRow span:nth-child(4) {
+        display: none;
+      }
+      .tabs3 {
+        gap: 16px;
+      }
+      .trend text {
+        font-size: 17px;
+      }
+      .panel .tiny {
+        font-size: 12px;
+      }
+      .modes button {
+        padding: 6px;
+      }
+      .linkEditor {
+        grid-template-columns: 1fr auto;
+      }
+      .linkEditor input:first-child {
+        grid-column: 1/-1;
+      }
+    }
+    .active {
+      background: #e7e8eb !important;
+      color: #1b1d23 !important;
+    }
+
+    aside {
+      flex-shrink: 0;
+      overflow: hidden;
+      transition: width 0.18s ease;
+    }
+    aside header {
+      padding: 0 14px;
+      font-size: 17px;
+    }
+    aside.closed {
+      display: flex;
+      width: 44px;
+    }
+    aside.closed > :not(header),
+    aside.closed header > :not(#collapse) {
+      display: none;
+    }
+    aside.closed header {
+      padding: 0;
+      justify-content: center;
+    }
+    aside.closed #collapse {
+      margin: 0;
+    }
+    .roles {
+      border-top: 1px solid var(--line);
+      padding: 13px 14px 15px;
+    }
+    .roles .tiny {
+      margin: 0 0 8px 3px;
+    }
+    .roles .modes {
+      background: #eaeaec;
+    }
+    .roles button {
+      flex: 1;
+      justify-content: center;
+    }
+    .tabbar {
+      border-bottom: 1px solid var(--line);
+      padding: 4px 8px;
+      gap: 4px;
+    }
+    #tabs {
+      flex: 1;
+      min-width: 0;
+      border: 0;
+      scrollbar-width: thin;
+      gap: 4px;
+      align-items: center;
+    }
+    #tabs .row {
+      height: 34px;
+      border: 0;
+      border-radius: 7px;
+      padding: 0 4px;
+      color: #686a70;
+    }
+    #tabs .selected {
+      background: #eaeaec;
+      color: #202124;
+    }
+    #tabs > button,
+    #more {
+      flex: none;
+    }
+    #actions {
+      position: fixed;
+      inset: 48px 9px auto auto;
+      margin: 0;
+      background: white;
+      color: #28292e;
+      width: min(238px, 85vw);
+      padding: 6px;
+      border: 1px solid #e3e3e5;
+      border-radius: 12px;
+      box-shadow: 0 8px 30px #0002;
+      max-height: calc(100dvh - 64px);
+      overflow: auto;
+    }
+    #actions button {
+      width: 100%;
+      padding: 8px 10px;
+      gap: 11px;
+    }
+    #actions button:disabled {
+      opacity: 0.4;
+      cursor: default;
+    }
+    #actions button:last-child {
+      color: #ae3434;
+    }
+    #actions hr {
+      border: 0;
+      border-top: 1px solid var(--line);
+      margin: 5px;
+    }
+    #sessionLabel {
+      padding: 7px 10px;
+    }
+    #more:has(+ :popover-open) {
+      background: #ededee;
+    }
+    @media (max-width: 740px) {
+      aside {
+        width: min(300px, 88vw);
+      }
+      aside.closed ~ main,
+      aside.closed ~ #manager {
+        margin-left: 44px;
+      }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      aside {
+        transition: none;
+      }
+    }
+    #taskArea {
+      max-width: 1560px;
+      padding: 32px clamp(16px, 3vw, 54px);
+    }
+    .f5 {
+      margin: 18px 0 0;
+    }
+    .f5 select {
+      max-width: 100%;
+    }
+    .group5 {
+      margin-bottom: 20px;
+      border-radius: 9px;
+    }
+    .head5 {
+      padding: 4px 12px;
+      background: #f6f6f8;
+      font-weight: 600;
+      border-radius: 7px;
+    }
+    .head5 i {
+      height: 9px;
+      width: 9px;
+      border-radius: 50%;
+    }
+    .work5 {
+      display: flex;
+      align-items: center;
+      gap: 16px;
+      padding: 11px 10px;
+      border-bottom: 1px solid var(--line);
+      cursor: pointer;
+    }
+    .work5:hover {
+      background: #fafafd;
+    }
+    .title5 {
+      display: block;
+      flex: 1;
+      text-align: left;
+      padding: 2px;
+      overflow-wrap: anywhere;
+      font-weight: 550;
+    }
+    .title5 small {
+      display: block;
+      margin-top: 5px;
+      font-size: 12px;
+      font-weight: 400;
+    }
+    .meta5 {
+      display: grid;
+      grid-template-columns: 70px 80px 28px;
+      align-items: center;
+      font-size: 12px;
+      color: #646976;
+      gap: 6px;
+    }
+    .level5 {
+      background: #f0f2f5;
+      color: #545967;
+      border-radius: 5px;
+      width: max-content;
+      padding: 3px 7px;
+    }
+    .l0 {
+      background: #fff0ea;
+      color: #ae4821;
+    }
+    .l1 {
+      background: #fff6da;
+      color: #876013;
+    }
+    .late5 {
+      color: #bf3838;
+    }
+    .avatar5 {
+      display: grid;
+      place-items: center;
+      border-radius: 50%;
+      height: 26px;
+      width: 26px;
+      background: #e8ebfc;
+      color: #424b84;
+      font-size: 11px;
+      font-weight: 600;
+    }
+    .quick5 select {
+      background: radial-gradient(circle at 13px center, var(--dot) 4px, transparent 4.5px);
+      padding: 6px 3px 6px 23px;
+      width: 134px;
+      font-size: 13px;
+    }
+    .board5 {
+      display: flex;
+      gap: 12px;
+      overflow: auto;
+      align-items: stretch;
+      padding-bottom: 18px;
+    }
+    .board5 .group5 {
+      flex: 1 0 208px;
+      max-width: 360px;
+      background: #f7f8fa;
+      padding: 5px 8px;
+      min-height: 320px;
+    }
+    .board5 .head5 {
+      padding: 3px 5px;
+      background: none;
+    }
+    .card5 {
+      display: grid;
+      gap: 12px;
+      padding: 13px;
+      background: white;
+      border: 1px solid #e5e6e9;
+      border-radius: 9px;
+      margin: 6px 0 10px;
+      box-shadow: 0 1px 2px #23253508;
+    }
+    .card5 .meta5 {
+      display: flex;
+      justify-content: space-between;
+    }
+    .quick5 {
+      justify-content: space-between;
+    }
+    .card5 .quick5 select {
+      border: none;
+    }
+    .over5 {
+      outline: 2px solid #829deb;
+      outline-offset: -2px;
+    }
+    .empty5 {
+      display: block;
+      padding: 20px;
+    }
+    #drawer5 {
+      margin: 0 0 0 auto;
+      padding: 0;
+      width: min(496px, 100vw);
+      height: 100dvh;
+      max-height: none;
+      max-width: none;
+      border: 0;
+      border-radius: 0;
+      background: white;
+      color: #24272d;
+    }
+    #edit5 {
+      height: 100%;
+      display: flex;
+      flex-direction: column;
+    }
+    .top5,
+    .bottom5 {
+      padding: 14px 20px;
+      border-bottom: 1px solid var(--line);
+    }
+    .bottom5 {
+      border-top: 1px solid var(--line);
+    }
+    .body5 {
+      flex: 1;
+      overflow: auto;
+      padding: 20px 24px;
+    }
+    .body5 label {
+      display: grid;
+      grid-template-columns: 90px minmax(0, 1fr);
+      align-items: center;
+      margin: 8px 0;
+      color: #676a72;
+    }
+    #drawer5 :is(input, select, textarea) {
+      margin: 0;
+      width: 100%;
+      min-width: 0;
+      background: white;
+      color: #21252d;
+      border: 1px solid #e5e6ea;
+      border-radius: 7px;
+      padding: 9px;
+      font: inherit;
+    }
+    #drawer5 #tt {
+      font-size: 21px;
+      font-weight: 600;
+      border: 0;
+      padding-left: 0;
+    }
+    #drawer5 #td {
+      resize: vertical;
+      margin: 8px 0 16px;
+      line-height: 1.5;
+    }
+    .section5 {
+      margin: 22px 0 12px;
+      padding-top: 18px;
+      border-top: 1px solid var(--line);
+    }
+    #steps5 .row {
+      margin-bottom: 6px;
+    }
+    #drawer5 input[type="checkbox"] {
+      width: 16px;
+      height: 16px;
+      flex: none;
+      accent-color: #298262;
+    }
+    #steps5 :checked + input {
+      color: #777;
+      text-decoration: line-through;
+    }
+    #drawer5 .open5 {
+      background: #f0f2fa;
+      color: #384788;
+      width: 100%;
+      justify-content: center;
+      margin-bottom: 8px;
+    }
+    .body5 details {
+      padding: 10px;
+      overflow-wrap: anywhere;
+    }
+    .body5 pre {
+      white-space: pre-wrap;
+    }
+    .body5 > small {
+      display: block;
+      margin-top: 10px;
+    }
+    @media (max-width: 1000px) {
+      .work5:not(.card5) {
+        display: grid;
+        grid-template-columns: 1fr auto;
+        gap: 8px;
+      }
+      .work5:not(.card5) .title5 {
+        grid-column: 1/-1;
+      }
+    }
+    @media (max-width: 540px) {
+      .work5:not(.card5) {
+        grid-template-columns: 1fr;
+      }
+      .meta5 {
+        display: flex;
+        justify-content: space-between;
+      }
+      #taskArea .modes {
+        order: 3;
+        width: 100%;
+      }
+      #taskArea .modes button {
+        flex: 1;
+        justify-content: center;
+      }
+      .board5 .group5 {
+        flex-basis: 245px;
+      }
+      .body5 {
+        padding: 15px;
+      }
+      .f5 select {
+        flex: 1;
+      }
+    }
+    @media (min-width: 1180px) {
+      #taskArea {
+        padding-inline: 1.75vw;
+      }
+      .board5 {
+        gap: 9px;
+      }
+      .board5 .group5 {
+        min-width: 0;
+        flex: 1 1 0;
+        padding: 5px 6px;
+      }
+      .card5 {
+        padding: 10px;
+        grid-template-columns: minmax(0, 1fr);
+      }
+      .card5 .quick5 {
+        gap: 1px;
+      }
+      .card5 .quick5 select {
+        min-width: 0;
+        flex: 1;
+        font-size: 12px;
+        padding-left: 17px;
+        background-position: -5px 0;
+      }
+      .card5 .quick5 button {
+        padding: 4px;
+      }
+      .card5 .meta5 {
+        gap: 3px;
+        font-size: 11px;
+      }
+      .card5 .level5 {
+        padding: 3px 5px;
+      }
+    }
+    #settings6 {
+      max-width: 980px;
+      padding-top: clamp(20px, 4vw, 55px);
+    }
+    #org6 {
+      max-width: 60%;
+      font-size: 16px;
+    }
+    #conf6 {
+      padding: 10px 14px;
+      margin: 6px 10px;
+      flex: none;
+      color: #42454c;
+    }
+    .compact6 .project {
+      margin: 1px 0;
+      padding: 0;
+    }
+    .compact6 .session {
+      height: 26px;
+    }
+    .tabs6 {
+      display: flex;
+      gap: 24px;
+      overflow: auto;
+      margin: 18px 0 30px;
+      border-bottom: 1px solid var(--line);
+    }
+    .tabs6 button {
+      padding: 12px 0;
+      border-bottom: 2px solid transparent;
+      color: #696e78;
+      border-radius: 0;
+      flex: none;
+    }
+    .tabs6 button[aria-pressed="true"] {
+      border-color: #202227;
+      color: #17191c;
+      font-weight: 600;
+    }
+    #settings6 small {
+      display: block;
+      color: #737783;
+      line-height: 1.55;
+      margin-top: 4px;
+      font-size: 13px;
+    }
+    .identity6 {
+      padding: 0 0 24px;
+      margin-bottom: 26px;
+      border-bottom: 1px solid var(--line);
+      gap: 15px;
+    }
+    .face6 {
+      border-radius: 50%;
+      display: grid;
+      place-items: center;
+      background: #e9e7fb;
+      color: #56449c;
+      font-size: 15px;
+      font-weight: 600;
+      width: 40px;
+      height: 40px;
+      flex: none;
+    }
+    .identity6 .face6 {
+      width: 52px;
+      height: 52px;
+      font-size: 19px;
+    }
+    #settings6 h2 {
+      font-size: 17px;
+      line-height: 1.45;
+      margin: 0;
+    }
+    #settings6 .admin6 {
+      margin-top: 36px;
+    }
+    .line6 {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 15px;
+      padding: 20px 0;
+      border-bottom: 1px solid var(--line);
+    }
+    .line6 > div,
+    .identity6 > div {
+      overflow-wrap: anywhere;
+      min-width: 0;
+    }
+    .outline6 {
+      border: 1px solid #dde0e5;
+      padding: 8px 12px;
+      font-size: 13px;
+      white-space: nowrap;
+    }
+    .outline6 .cut {
+      max-width: 180px;
+    }
+    .toggle6 {
+      display: block;
+      width: 36px;
+      border-radius: 20px;
+      padding: 3px;
+      background: #cccfd5;
+      flex: none;
+    }
+    .toggle6[aria-checked="true"] {
+      background: #343740;
+    }
+    .toggle6 i {
+      display: block;
+      height: 16px;
+      width: 16px;
+      border-radius: 50%;
+      background: white;
+      box-shadow: 0 1px 3px #0002;
+    }
+    .toggle6[aria-checked="true"] i {
+      margin-left: auto;
+    }
+    .jump6 {
+      width: 100%;
+      border-radius: 0;
+    }
+    #settings6 p {
+      color: #676b75;
+      line-height: 1.6;
+    }
+    #settings6 .hint6 {
+      font-size: 12px;
+      margin-top: 32px;
+    }
+    #saved6,
+    .green6 {
+      color: #18714f;
+      font-size: 13px;
+    }
+    .sample6 {
+      background: #f8f9fb;
+      padding: 24px;
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      line-height: 1.8;
+      font-family: monospace;
+      margin: 18px 0;
+    }
+    .sample6 span {
+      color: #14677a;
+    }
+    .sample6 em {
+      color: #6245af;
+      font-style: normal;
+    }
+    .sample6 i {
+      display: inline-block;
+      width: 0.55em;
+      height: 1em;
+      background: #414651;
+    }
+    .grid6 {
+      overflow: auto;
+      margin-top: 24px;
+    }
+    .grid6 table {
+      border-collapse: collapse;
+      width: 100%;
+      text-align: left;
+    }
+    .grid6 td,
+    .grid6 th {
+      padding: 14px 10px;
+      border-bottom: 1px solid var(--line);
+      min-width: 138px;
+      overflow-wrap: anywhere;
+    }
+    .grid6 td:first-child {
+      min-width: 185px;
+      font-weight: 550;
+    }
+    .grid6 th {
+      background: #f7f8fa;
+    }
+    .grid6 select {
+      width: 125px;
+      font-size: 13px;
+    }
+    @media (max-width: 680px) {
+      .line6 {
+        flex-wrap: wrap;
+        gap: 10px;
+      }
+      .member6 .face6 {
+        display: none;
+      }
+      .tabs6 {
+        gap: 16px;
+      }
+      .identity6 {
+        flex-wrap: wrap;
+      }
+      .member6 > div {
+        max-width: 46%;
+      }
+    }
+    body {
+      --a7: #265ad9;
+      -webkit-font-smoothing: antialiased;
+      font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Arial, sans-serif;
+    }
+    button:focus-visible,
+    input:focus-visible,
+    textarea:focus-visible,
+    select:focus-visible,
+    summary:focus-visible {
+      outline: 2px solid var(--a7);
+      outline-offset: 2px;
+    }
+    button,
+    select,
+    summary {
+      cursor: pointer;
+    }
+    button {
+      transition: background-color 0.12s;
+    }
+    button:disabled {
+      cursor: default;
+    }
+    body.less7 * {
+      transition: none !important;
+    }
+    #preferences {
+      display: none;
+    }
+    body.config7 aside:not(.closed) > :not(header):not(#preferences) {
+      display: none !important;
+    }
+    body.config7 aside:not(.closed) #preferences {
+      display: flex;
+      flex-direction: column;
+      flex: 1;
+      min-height: 0;
+    }
+    #preferences label {
+      background: transparent;
+      color: #74777f;
+      margin: 9px 10px;
+    }
+    #preferences input {
+      min-width: 0;
+      flex: 1;
+    }
+    #navprefs {
+      overflow-y: auto;
+      margin: 0;
+      padding: 0 8px;
+    }
+    #navprefs button,
+    #return7 {
+      font-size: 14px;
+      gap: 12px;
+      font-weight: 450;
+      color: #676973;
+      height: 39px;
+      margin-bottom: 3px;
+      padding: 0 12px;
+    }
+    #navprefs [aria-current="page"] {
+      color: #17191d;
+      background: #fff;
+      box-shadow: 0 1px 4px #25293708;
+    }
+    #return7 {
+      margin: auto 8px 12px;
+    }
+    aside {
+      background: #f8f8f9;
+    }
+    body.config7 aside:not(.closed) {
+      width: clamp(215px, 17vw, 268px);
+    }
+    #settings6 {
+      max-width: none;
+      padding: 0;
+      background: #fdfdfd;
+      min-height: 100%;
+    }
+    .top7 {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding: 10px 22px;
+      color: #747781;
+    }
+    .top7 b {
+      color: #22252a;
+      font-weight: 550;
+    }
+    .top7 button {
+      color: #41434b;
+      font-size: 13px;
+    }
+    .inside7 {
+      width: min(805px, 89%);
+      margin: 22px auto 0;
+      padding-bottom: 42px;
+    }
+    #settings6 .scope7 {
+      padding: 0 15px;
+      color: #72767e;
+      gap: 7px;
+      font-size: 15px;
+      overflow-wrap: anywhere;
+    }
+    .scope7 b,
+    .scope7 select {
+      font-weight: 550;
+      color: #21242b;
+    }
+    .scope7 select {
+      border: 0;
+      border-bottom: 1px dashed #ccc;
+      border-radius: 0;
+      padding: 3px;
+      background: transparent;
+      max-width: 230px;
+    }
+    #settings6 .group7 h2 {
+      font-size: 14px;
+      color: #656870;
+      font-weight: 500;
+      margin: 30px 16px 12px;
+    }
+    .box7,
+    .grid6 {
+      background: white;
+      border: 1px solid #e8e8ea;
+      border-radius: 13px;
+      box-shadow: 0 1px 3px #10182a09;
+      overflow: hidden;
+    }
+    #settings6 .line6 {
+      padding: 17px 18px;
+      gap: 12px;
+      border-color: #efeff1;
+    }
+    #settings6 .line6 b {
+      font-weight: 540;
+      font-size: 15px;
+    }
+    #settings6 .line6 small {
+      color: #797d86;
+      line-height: 1.55;
+    }
+    .box7 .line6:last-child {
+      border: none;
+    }
+    #settings6 .outline6,
+    #settings6 .box7 select {
+      border: 1px solid #d9dade;
+      border-radius: 8px;
+      padding: 6px 10px;
+      box-shadow: 0 1px 2px #10182a08;
+      max-width: 100%;
+      font-size: 14px;
+    }
+    .box7 .sample6 {
+      border: 0;
+      margin: 0;
+      background: #fff;
+      overflow-wrap: anywhere;
+    }
+    #settings6 .grid6 {
+      overflow: auto;
+    }
+    #settings6 .hint6 {
+      margin: 25px 16px;
+      font-size: 12px;
+      color: #848790;
+    }
+    .swatch7 {
+      width: 26px;
+      height: 26px;
+      justify-content: center;
+      padding: 4px;
+      border-radius: 50%;
+      color: white;
+    }
+    .toggle6[aria-checked="true"] {
+      background: var(--a7);
+    }
+    .purple,
+    .blue,
+    .k1,
+    #settings6 .scope7 button {
+      color: var(--a7);
+    }
+    #settings6 kbd {
+      padding: 5px 9px;
+      border-radius: 5px;
+    }
+    #navprefs p {
+      padding-left: 14px;
+    }
+    #settings6 .member6 {
+      padding-inline: 0;
+    }
+    h1 {
+      font-size: 26px;
+      letter-spacing: -0.7px;
+    }
+    .panel {
+      border-color: #e6e7eb;
+      box-shadow: 0 1px 2px #1112;
+    }
+    .primary,
+    #ok {
+      background: #22252b;
+      border-radius: 8px;
+    }
+    .wideRow:not(.quiet):hover {
+      background: #fafafc;
+    }
+    #records .wideRow {
+      padding-block: 16px;
+    }
+    #records .wideRow:not(.quiet) {
+      cursor: pointer;
+    }
+    #records .wideRow button {
+      min-width: 0;
+    }
+    #tree .project button:first-child svg {
+      transition: transform 0.16s;
+    }
+    #tree .project button[aria-expanded="false"] svg {
+      transform: rotate(-90deg);
+    }
+    #tree .project button:last-child {
+      opacity: 0.55;
+    }
+    #tree .project:hover button:last-child {
+      opacity: 1;
+    }
+    .session .live {
+      background: #afb4bd;
+    }
+    .session.active .live {
+      background: #209573;
+    }
+    .session.active {
+      background: #e7e9ed !important;
+    }
+    .active {
+      background: #eaecef !important;
+    }
+    #term {
+      line-height: 1.6;
+    }
+    #tabs {
+      scrollbar-width: thin;
+    }
+    .continue7 {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      padding: 14px 16px;
+      background: #f7f8fa;
+      border: 1px solid #ecedf0;
+      border-radius: 10px;
+      margin-bottom: 20px;
+    }
+    .continue7 div {
+      flex: 1;
+      min-width: 0;
+      overflow-wrap: anywhere;
+    }
+    .continue7 small {
+      display: block;
+      margin-top: 4px;
+      color: #686e79;
+      line-height: 1.45;
+    }
+    .continue7 button {
+      white-space: nowrap;
+    }
+    #contextStrip {
+      padding: 10px 20px;
+      overflow: auto;
+      max-height: 25vh;
+    }
+    #contextStrip .dim {
+      white-space: pre-line;
+      overflow-wrap: anywhere;
+    }
+    #actions .cut {
+      display: block;
+    }
+    .work5 .avatar5 {
+      border-radius: 5px;
+      background: #f2f3f6;
+      color: #5f6674;
+    }
+    .title5 {
+      line-height: 1.34;
+    }
+    .work5 .title5 small {
+      color: #717681;
+    }
+    .card5:hover {
+      border-color: #c9ced6;
+      background: #fff;
+    }
+    #taskArea .modes {
+      flex: none;
+    }
+    .board5 {
+      scroll-snap-type: x proximity;
+    }
+    .board5 .group5 {
+      scroll-snap-align: start;
+    }
+    #drawer5 .top5 {
+      background: #fafafb;
+    }
+    dialog:not(#drawer5) {
+      width: min(500px, 95vw);
+    }
+    dialog.journal:not(#drawer5) {
+      width: min(690px, 95vw);
+    }
+    #details {
+      overflow-wrap: anywhere;
+    }
+    #details textarea {
+      font: inherit;
+      line-height: 1.5;
+    }
+    #details label {
+      font-size: 13px;
+    }
+    #details input,
+    #details textarea,
+    #details select {
+      font-size: 14px;
+    }
+    #drawer5 .body5 input,
+    #drawer5 .body5 textarea {
+      line-height: 1.4;
+    }
+    @media (max-width: 740px) {
+      body.config7 aside:not(.closed) {
+        width: min(300px, 89vw);
+      }
+      .top7 {
+        padding: 10px;
+        gap: 6px;
+        flex-wrap: wrap;
+      }
+      .top7 button {
+        font-size: 12px;
+      }
+      .inside7 {
+        width: 94%;
+        margin-top: 10px;
+      }
+      #settings6 .line6 {
+        padding: 14px;
+      }
+      #settings6 .line6 > div:first-child {
+        flex: 1 1 150px;
+      }
+      #settings6 .scope7 {
+        padding: 0 8px;
+      }
+      .continue7 {
+        flex-wrap: wrap;
+      }
+      .continue7 div {
+        flex-basis: 70%;
+      }
+      .continue7 button {
+        margin-left: auto;
+      }
+      .pageHead > .grow {
+        flex-basis: 70%;
+      }
+      .pageHead h1 {
+        overflow-wrap: anywhere;
+        font-size: 22px;
+      }
+      .board5 .group5 {
+        min-width: 215px;
+      }
+      #taskArea {
+        padding: 18px 12px;
+      }
+      .urlrow.row {
+        flex-wrap: wrap;
+      }
+      .filters {
+        gap: 6px;
+      }
+      #entry,
+      #term {
+        min-width: 0;
+      }
+      #term {
+        padding: 12px;
+      }
+      .tabs3 {
+        gap: 14px;
+      }
+      #focus .row {
+        flex-wrap: wrap;
+      }
+    }
+    .panel details {
+      overflow: auto;
+    }
+    .panel table td {
+      overflow-wrap: anywhere;
+      min-width: 78px;
+    }
+    .panel table td:last-child {
+      min-width: 125px;
+    }
+    .feed7 {
+      display: grid;
+      gap: 6px;
+      padding: 12px 0;
+      border-top: 1px solid var(--line);
+      overflow-wrap: anywhere;
+      line-height: 1.45;
+    }
+    .feed7 small {
+      color: #747780;
+    }
+    .sessionMemo7 {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      white-space: pre-line;
+      overflow-wrap: anywhere;
+      margin-top: 5px;
+    }
+    #contextStrip b {
+      overflow-wrap: anywhere;
+    }
+    @media (max-width: 620px) {
+      .tabs3 {
+        gap: 12px;
+        flex-wrap: wrap;
+      }
+      .tabs3 button {
+        font-size: 12px;
+        padding: 9px 0;
+      }
+      .trend text {
+        font-size: 22px;
+      }
+      .trend text:nth-of-type(2),
+      .trend text:nth-of-type(4),
+      .trend text:nth-of-type(7),
+      .trend text:nth-of-type(9) {
+        display: none;
+      }
+      #hoverData {
+        margin-left: 0;
+        width: 100%;
+      }
+      .linkEditor {
+        grid-template-columns: minmax(0, 1fr) 36px;
+      }
+      .linkEditor input:first-child {
+        grid-column: 1/-1;
+      }
+      .grid6 td:first-child,
+      .grid6 th:first-child {
+        position: sticky;
+        left: 0;
+        background: white;
+        min-width: 119px;
+        max-width: 119px;
+      }
+      .grid6 .mark {
+        display: none;
+      }
+    }
+  </style>
+  <aside>
+    <header>
+      <span class="logo"
+        ><svg viewBox="0 0 24 24">
+          <circle cx="12" cy="12" r="7.7" />
+          <ellipse cx="12" cy="12" rx="12" ry="4" transform="rotate(-36 12 12)" /></svg></span
+      ><b id="org6" class="cut">Orbit</b
+      ><button
+        class="push"
+        id="collapse"
+        onclick="toggle()"
+        title="Lipat sidebar"
+        aria-controls="tree"
+        data-i="panel"
+      ></button>
+    </header>
+    <div id="preferences">
+      <label
+        ><i data-i="search"></i
+        ><input
+          id="look7"
+          type="search"
+          placeholder="Cari pengaturan"
+          aria-label="Cari pengaturan"
+          oninput="nav7()"
+        /><kbd>/</kbd></label
+      >
+      <nav id="navprefs"></nav>
+      <button id="return7" onclick="back7()">
+        <i data-i="arrowleft"></i>Kembali <kbd class="push">Esc</kbd>
+      </button>
+    </div>
+    <nav>
+      <button id="prBtn" onclick="catalog()"><i data-i="layers"></i>Portofolio</button
+      ><button id="taskBtn" onclick="taskPage()"><i data-i="tasks"></i>Tugas</button
+      ><button id="wsBtn" onclick="workspace()"><i data-i="terminal"></i>Terminal</button>
+    </nav>
+    <label
+      ><i data-i="search"></i
+      ><input id="q" placeholder="Cari sesi atau proyek" aria-label="Cari sesi" /><kbd
+        >/</kbd
+      ></label
+    >
+    <div class="section">Proyek</div>
+    <div id="tree"></div>
+    <footer>
+      <button onclick="historyView()"><i data-i="clock"></i>Riwayat sesi</button
+      ><span class="push" id="count"></span>
+    </footer>
+    <button id="conf6" onclick="setting6()">
+      <svg viewBox="0 0 24 24">
+        <circle cx="12" cy="12" r="3" />
+        <path
+          d="M10 2h4l.7 2.7 2 .9L19 4.3l2.7 3-1.5 2.3.6 1.7L23 12v3l-2.8.7-.8 1.5.7 2.2-3 2-2-1.5-1.6.4L13 22h-3l-.7-2.3-1.9-.8-2 1-2.6-2.8 1.2-2-.6-1.8L1 13v-3l2.6-.7.9-1.6-1-2L6 3.5l2 1.2 1.5-.6Z"
+        /></svg
+      >Pengaturan
+    </button>
+    <div class="roles">
+      <div class="tiny">Data simulasi</div>
+      <div class="modes">
+        <button id="own3" onclick="setMode(true)">Owner</button
+        ><button id="dev3" onclick="setMode(false)">Developer</button>
+      </div>
+    </div>
+  </aside>
+  <section id="manager" hidden>
+    <article hidden id="settings6"></article>
+    <article id="portfolio">
+      <div id="projectList">
+        <div class="row pageHead">
+          <h1>Portofolio proyek</h1>
+          <button class="primary push" onclick="editProject()">+ Tambah proyek</button>
+        </div>
+        <div class="row filters">
+          <div id="groups"></div>
+          <input
+            class="push"
+            id="findProject"
+            placeholder="Cari proyek atau tugas"
+            aria-label="Cari proyek"
+          />
+        </div>
+        <div id="split"><div id="records"></div></div>
+      </div>
+      <div id="focus"></div>
+    </article>
+    <article hidden id="taskArea"></article>
+  </section>
+  <div id="shade" onclick="toggle()"></div>
+  <main>
+    <div class="row tabbar">
+      <div id="tabs"></div>
+      <button id="more" popovertarget="actions" title="Aksi sesi" aria-label="Aksi sesi">
+        <svg viewBox="0 0 24 24" style="fill: currentColor; stroke: none">
+          <circle cx="4" cy="12" r="2" />
+          <circle cx="12" cy="12" r="2" />
+          <circle cx="20" cy="12" r="2" />
+        </svg>
+      </button>
+      <div popover id="actions">
+        <div class="cut tiny" id="sessionLabel"></div>
+        <button onclick="renameSession()" id="rename">
+          <svg viewBox="0 0 24 24"><path d="M4 16 17 3l4 4-13 13-5 1zM14 6l4 4" /></svg>Ganti nama
+          sesi
+        </button>
+        <button onclick="copyOutput()" class="needs"><i data-i="copy"></i>Salin output</button>
+        <button onclick="run('clear')" class="needs">
+          <i data-i="refresh"></i>Bersihkan terminal
+        </button>
+        <hr />
+        <button class="needs" onclick="memo7()"><i data-i="document"></i>Catatan sesi</button
+        ><button onclick="memory(state.p)"><i data-i="clock"></i>Riwayat konteks</button>
+        <button onclick="note(state.p)"><i data-i="tasks"></i>Catat progres</button>
+        <button onclick="guide()"><i data-i="alert"></i>Panduan simulasi</button>
+        <hr />
+        <button class="needs" onclick="closeSession(state.id)">
+          <i data-i="close"></i>Tutup sesi
+        </button>
+      </div>
+    </div>
+    <div id="contextStrip" hidden></div>
+    <div id="term">
+      <div id="output"></div>
+      <div id="entry">
+        <div id="path"></div>
+        <div class="prompt">
+          ❯<input
+            id="cmd"
+            aria-label="Perintah simulasi"
+            spellcheck="false"
+            autocomplete="off"
+            autocapitalize="off"
+          />
+        </div>
+      </div>
+    </div>
+    <footer>
+      <i data-i="git"></i><span id="branch" class="cut"></span><span class="push" id="notice"></span
+      ><span class="wide">zsh</span><span>·</span><button onclick="guide()">Simulasi lokal</button>
+    </footer>
+  </main>
+  <dialog id="drawer5"></dialog
+  ><dialog id="modal">
+    <form id="form">
+      <h3 id="heading"></h3>
+      <div id="details"></div>
+      <input id="nameField" required maxlength="55" aria-label="Nama sesi" />
+      <div class="row">
+        <button class="push" type="button" onclick="modal.close()" id="cancel">Batal</button
+        ><button id="ok">Simpan</button>
+      </div>
+    </form>
+  </dialog>
+  <script>
+    const ICON = {
+      home: '<path d="m3 10 9-7 9 7v10a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1Z"/>',
+      layers: '<rect x="3" y="3" width="18" height="18" rx="3"/><path d="M3 9h18M9 9v12"/>',
+      tasks: '<rect x="4" y="4" width="16" height="16" rx="2"/><path d="m8 12 3 3 5-6"/>',
+      memory: '<path d="M4 5h16v15H4zM8 3v4M16 3v4M4 10h16M8 14h7M8 17h5"/>',
+      readiness: '<path d="M8 3h8l4 4v14H4V3h4Z M16 3v5h4 M8 12h8 M8 16h5"/>',
+      monitor: '<path d="M2 13h5l3-8 4 14 3-6h5"/>',
+      activity: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+      settings:
+        '<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M19 5l-2 2M7 17l-2 2"/>',
+      folder:
+        '<path d="M3 7V5a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/>',
+      chev: '<path d="m6 9 6 6 6-6"/>',
+      plus: '<path d="M12 5v14M5 12h14"/>',
+      search: '<circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/>',
+      panel: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/>',
+      arrowleft: '<path d="m14 5-7 7 7 7"/>',
+      send: '<path d="M12 19V5m-6 6 6-6 6 6"/>',
+      code: '<path d="m8 8-4 4 4 4m8-8 4 4-4 4m-3-11-2 14"/>',
+      git: '<circle cx="6" cy="4" r="2"/><circle cx="6" cy="20" r="2"/><circle cx="18" cy="8" r="2"/><path d="M6 6v12m0-8c0-3 4-2 10-2"/>',
+      check: '<path d="m5 12 5 5L20 7"/>',
+      alert: '<circle cx="12" cy="12" r="9"/><path d="M12 7v6M12 17h.01"/>',
+      close: '<path d="M18 6 6 18M6 6l12 12"/>',
+      server:
+        '<rect x="3" y="3" width="18" height="8" rx="2"/><rect x="3" y="13" width="18" height="8" rx="2"/><path d="M7 7h.01M7 17h.01M11 7h6M11 17h6"/>',
+      bot: '<rect x="5" y="7" width="14" height="12" rx="3"/><path d="M12 3v4M3 12h2M19 12h2M9 13h.01M15 13h.01M9 16h6"/>',
+      terminal: '<path d="m4 7 5 5-5 5M12 17h8"/>',
+      eye: '<path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/>',
+      document: '<path d="M7 3h7l5 5v13H5V3h2ZM14 3v5h5M8 13h8M8 17h6"/>',
+      refresh: '<path d="M20 7v5h-5M4 17v-5h5M6 9a7 7 0 0 1 12-2l2 5M4 12l2 5a7 7 0 0 0 12-2"/>',
+      clock: '<circle cx="12" cy="12" r="9"/><path d="M12 6v6l4 2"/>',
+      arrow: '<path d="M4 12h16m-6-6 6 6-6 6"/>',
+      square: '<rect x="4" y="4" width="16" height="16" rx="3"/>',
+      copy: '<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3"/>',
+      more: '<circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/>',
+    };
+    const ico = (n, s = "") =>
+      `<svg class="icon ${s}" viewBox="0 0 24 24" aria-hidden="true">${ICON[n] || ICON.square}</svg>`;
+
+    function visibleProject(p) {
+      return !!projects[p] && !projects[p][5] && !projects[p][6];
+    }
+    function catalog() {
+      state.detail = false;
+      group = 0;
+      archives = false;
+      findProject.value = "";
+      state.page = "projects";
+      manager.scrollTop = 0;
+      if (mobile()) side.classList.add("closed");
+      render();
+    }
+    function workspace(p = state.sel ?? state.p) {
+      state.owner = false;
+      if (!visibleProject(p)) {
+        filterBy(false);
+        catalog();
+        return;
+      }
+      state.page = "workspace";
+      state.id = live(p).find((s) => s.id === state.notes[p][6])?.id || live(p)[0]?.id || 0;
+      state.p = state.sel = p;
+      folded.delete(p);
+      q.value = "";
+      if (mobile()) side.classList.add("closed");
+      render();
+    }
+    let archives = false;
+    function filterBy(v) {
+      archives = v;
+      findProject.value = "";
+      drawProjects();
+    }
+    function live(p) {
+      return state.list.filter((s) => s.p === p && !s.end);
+    }
+    const phases = ["Pengembangan", "Pemeliharaan", "Persiapan demo", "Ditunda"],
+      stages = ["Todo", "In Progress", "Done", "Backlog", "Review"],
+      priorities = ["Tinggi", "Sedang", "Rendah"];
+    const hues = ["#b5a0ff", "#73d7c2", "#ffba81", "#82baf9", "#ec91b6"];
+    function init() {
+      if (state.tasks) return;
+      state.page = "projects";
+      state.sel = 0;
+      state.tasks = [];
+      state.notes = [
+        [
+          0,
+          "Alur persetujuan invoice sudah terhubung ke billing. Tes lokal lulus.",
+          "Kontrak API untuk pembayaran parsial belum disepakati.",
+          "Uji dua pembayaran untuk satu invoice di staging.",
+          "Staging · v0.8.2",
+          1,
+          1,
+        ],
+        [
+          1,
+          "Mapping kolom nominatif diperbarui di PR #48.",
+          "Menunggu sampel data dari tim operasional.",
+          "Periksa hasil dry-run sebelum review PR.",
+          "Produksi · v1.24.8",
+          2,
+          4,
+        ],
+        [
+          2,
+          "Skenario demo pengadaan sudah disetujui.",
+          "",
+          "Daftarkan dependensi berbayar dan periksa versinya.",
+          "Demo · v2.2.0",
+          8,
+          6,
+        ],
+        [
+          1,
+          "Panduan tenant diperbarui untuk rilis terbaru.",
+          "",
+          "Konfirmasi panduan dengan tim fasilitas.",
+          "Produksi · v1.9.1",
+          15,
+          7,
+        ],
+        [
+          3,
+          "Validasi profil seller selesai. Alur unggah produk masih berupa draft.",
+          "Belum ada hasil QA onboarding.",
+          "Jalankan ulang alur pendaftaran seller di staging.",
+          "Staging · v0.6.4",
+          21,
+          8,
+        ],
+      ];
+      projects.push(["Raxzasa Marketplace", "raxzasa", "feat/seller-onboarding"]);
+      state.list.push(session(8, 4, "Seller onboarding", ["git status"]));
+      state.notes.forEach((n, p) => {
+        n[5] = Date.now() - n[5] * 86400000;
+        n[7] = "Catatan developer";
+        n[8] = n[5];
+      });
+      [
+        ["Uji pembayaran parsial", "Hubungkan receipt ke ledger", "Integrasi approval invoice"],
+        ["Review import nominatif", "Uji duplikasi data", "Perbarui mapping"],
+        ["Inventaris dependensi", "Lengkapi arsitektur", "Susun skenario demo"],
+        ["Validasi manual tenant", "Perbarui panduan"],
+        ["Uji onboarding seller", "Validasi profil"],
+      ].forEach((rows, p) =>
+        rows.forEach((title, i) =>
+          state.tasks.push({
+            id: state.tasks.length + 1,
+            p,
+            title,
+            desc: i ? "" : state.notes[p][3],
+            status: i === rows.length - 1 ? 2 : i === 0 && p < 2 ? 1 : 0,
+            priority: Math.min(i, 2),
+            sid: i ? 0 : state.notes[p][6],
+          }),
+        ),
+      );
+    }
+    function stamp(t) {
+      return new Date(t).toLocaleString("id-ID", {
+        day: "numeric",
+        month: "short",
+        year: "numeric",
+        hour: "2-digit",
+        minute: "2-digit",
+      });
+    }
+    function age(p) {
+      return Math.floor((Date.now() - state.notes[p][5]) / 86400000);
+    }
+    function rows(p) {
+      return state.tasks.filter((t) => t.p === p);
+    }
+    function openCount(p) {
+      return rows(p).filter((t) => t.status !== 2).length;
+    }
+    function stale(p) {
+      return age(p) >= 7 && openCount(p) > 0;
+    }
+    function touch(p, sid) {
+      let a = state.notes[p];
+      a[5] = Date.now();
+      if (sid) a[6] = sid;
+    }
+    function mark(p) {
+      return (
+        '<div class=mark style="--c:' +
+        hues[p % 5] +
+        '">' +
+        esc(projects[p][0].slice(0, 2).toUpperCase()) +
+        "</div>"
+      );
+    }
+    let group = 0,
+      scope = -1,
+      statusFilter = -1;
+    let period = 30;
+    const day = (d) => {
+      let t = new Date();
+      t.setDate(t.getDate() + d);
+      return [
+        t.getFullYear(),
+        String(t.getMonth() + 1).padStart(2, "0"),
+        String(t.getDate()).padStart(2, "0"),
+      ].join("-");
+    };
+    const nice = (d) =>
+      d
+        ? new Date(d + "T12:00").toLocaleDateString("id-ID", {
+            day: "numeric",
+            month: "short",
+            year: "numeric",
+          })
+        : "Belum ditetapkan";
+    const attr = (s) => esc(s).replaceAll('"', "&quot;");
+    function info(p) {
+      if (state.biz[p]) return state.biz[p];
+      const demo = p < 5,
+        slug = projects[p][1],
+        v =
+          [
+            [18, 24, 25, 34, 42, 43, 50, 58, 61, 69, 72],
+            [42, 47, 52, 63, 65, 75, 80, 85, 88, 90, 92],
+            [30, 34, 44, 48, 49, 54, 66, 69, 73, 77, 81],
+            [51, 55, 58, 60, 70, 78, 82, 86, 89, 89, 89],
+            [12, 13, 20, 28, 33, 36, 36, 36, 36, 36, 36],
+          ][p] || [];
+      return (state.biz[p] = {
+        lead: ["Fadil", "Aldi", "Fauzi", "Fadil", "Aldi"][p] || "",
+        due: demo ? day([14, 7, 11, 16, 32][p]) : "",
+        goal:
+          [
+            "Integrasi tagihan dan pembayaran untuk tim keuangan.",
+            "Validasi data pemulihan dan aktivitas lapangan.",
+            "Persiapan demo pengadaan untuk calon pelanggan.",
+            "Pengelolaan fasilitas dan layanan tenant.",
+            "Pendaftaran penjual dan katalog produk.",
+          ][p] || "",
+        decision:
+          [
+            "Sepakati aturan pembayaran parsial dengan tim keuangan.",
+            "Tentukan jadwal penyerahan sampel data.",
+            "",
+            "",
+            "Tentukan jadwal QA sebelum pengembangan dilanjutkan.",
+          ][p] || "",
+        milestone:
+          [
+            "Uji penerimaan modul billing",
+            "Validasi impor data",
+            "Demo pelanggan",
+            "Rilis panduan tenant",
+            "Uji alur penjual",
+          ][p] || "",
+        links: demo
+          ? ["Production", "Staging", "Dokumentasi", "Repository"].map((l, i) => [
+              l,
+              "https://" + ["", "staging.", "docs.", "git."][i] + slug + ".example.com",
+            ])
+          : [],
+        reports: v.map((val, i) => [
+          day(-30 + 3 * i),
+          val,
+          Math.min(100, Math.round(v[0] + (([80, 96, 80, 90, 65][p] - v[0]) * i) / 10)),
+          i === 10 ? "Laporan mingguan" : "Data contoh",
+        ]),
+      });
+    }
+    function last(p) {
+      return info(p).reports.at(-1);
+    }
+    function risk(p) {
+      let r = last(p);
+      return !!(
+        state.notes[p][2] ||
+        (r && r[1] < r[2]) ||
+        (info(p).due && info(p).due < day(0) && r?.[1] !== 100)
+      );
+    }
+    function badge(p) {
+      return (
+        '<span class="chip ' +
+        (risk(p) ? "risk" : "") +
+        '">' +
+        (risk(p) ? "Perlu perhatian" : !last(p) ? "Belum dilaporkan" : "Sesuai rencana") +
+        "</span>"
+      );
+    }
+    function setMode(owner) {
+      state.owner = owner;
+      state.tab = 0;
+      if (state.page === "workspace") {
+        state.page = "projects";
+        state.sel = state.p;
+        state.detail = true;
+      }
+      if (mobile()) side.classList.add("closed");
+      render();
+    }
+    function choose(p) {
+      state.sel = p;
+      state.detail = true;
+      state.tab = 0;
+      state.page = "projects";
+      q.value = "";
+      if (mobile()) side.classList.add("closed");
+      manager.scrollTop = 0;
+      render();
+    }
+    function setGroup(i) {
+      group = i;
+      archives = i === 3;
+      drawProjects();
+    }
+    function chart(p) {
+      let r = info(p).reports.filter((v) => v[0] >= day(-period)),
+        l = r.at(-1);
+      if (!l) return "<p>Belum ada laporan pada periode ini.</p>";
+      let x = (i) =>
+          48 + ((Date.parse(r[i][0]) - Date.parse(day(-period))) / 86400000 / period) * 528,
+        y = (v) => 187 - v * 1.7,
+        pts = (k) => r.map((a, i) => x(i) + "," + y(a[k])).join(" ");
+      return `<div class="row" style="margin:18px 0 6px"><span class=metric>${l[1]}%</span><span class=quiet>${r.length > 1 ? (l[1] >= r[0][1] ? "+" : "") + (l[1] - r[0][1]) + " poin sejak " + nice(r[0][0]) : "Satu laporan"}</span></div><div class="row quiet"><i class=legend></i> Aktual <i class="legend plan"></i> Rencana <span class=push id=hoverData>${nice(l[0])} · ${l[1]}% / ${l[2]}%</span></div>
+ <svg class=trend viewBox="-10 0 626 230" aria-label="Tren progres aktual dan rencana"><defs><linearGradient id=shadeBlue x2="0" y2="1"><stop stop-color="#527ff8" stop-opacity=".17"/><stop offset="1" stop-color="#527ff8" stop-opacity=".01"/></linearGradient></defs>
+ ${[0, 25, 50, 75, 100].map((v) => `<text x="0" y="${y(v) + 4}">${v}%</text><path d="M48 ${y(v)}H578" stroke="#e6e8ee"/>`).join("")}
+ ${Array.from({ length: 5 }, (_, i) => `<text text-anchor="middle" x="${48 + i * 132}" y="214">${nice(day(Math.round(-period * (1 - i / 4)))).slice(0, -5)}</text>`).join("")}
+ <polygon fill="url(#shadeBlue)" points="${x(0)},187 ${pts(1)} ${x(r.length - 1)},187"/><polyline stroke="#a0a9ba" stroke-width="2" stroke-dasharray="6 6" points="${pts(2)}"/><polyline stroke="#416dea" stroke-width="3" points="${pts(1)}"/>
+ ${r.map((a, i) => `<circle cx="${x(i)}" cy="${y(a[1])}" r="5" fill="#416dea" stroke="white" stroke-width="2"/><circle tabindex="0" onfocus="hoverData.textContent=this.dataset.v" onpointerenter="hoverData.textContent=this.dataset.v" data-v="${nice(a[0])} · ${a[1]}% / ${a[2]}%" cx="${x(i)}" cy="${y(a[1])}" r="13" fill="transparent"/>`).join("")}</svg>
+ <details><summary class=quiet>Riwayat laporan (${r.length})</summary><table><tr><th>Tanggal</th><th>Aktual</th><th>Rencana</th><th>Catatan</th></tr>${r
+   .slice()
+   .reverse()
+   .map(
+     (a) =>
+       `<tr><td>${nice(a[0])}</td><td>${a[1]}%</td><td>${a[2]}%</td><td>${esc(a[3])}</td></tr>`,
+   )
+   .join("")}</table></details>`;
+    }
+    function log7(p, msg) {
+      let feed = (info(p).feed ??= []);
+      feed.unshift([Date.now(), msg]);
+      feed.splice(80);
+    }
+    function feed7(p) {
+      let rows = [
+        ...(info(p).feed || []),
+        ...past(p).map((x) => [x.at, "Catatan progres · " + (x.fields[0] || x.source)]),
+        ...info(p).reports.map((x) => [
+          Date.parse(x[0] + "T00:00:00"),
+          "Laporan · " + x[1] + "% aktual dari rencana " + x[2] + "%",
+        ]),
+      ];
+      return (
+        "<div class=panel><h2>Aktivitas terbaru</h2>" +
+        rows
+          .sort((a, b) => b[0] - a[0])
+          .slice(0, 5)
+          .map(
+            ([at, msg]) =>
+              "<div class=feed7><small>" + stamp(at) + "</small>" + esc(msg) + "</div>",
+          )
+          .join("") +
+        "</div>"
+      );
+    }
+    function memo7() {
+      let s = current();
+      if (!s) return;
+      show(
+        "Catatan sesi",
+        "<p>" +
+          esc(s.name) +
+          " · Hanya di terminal ini.</p><label>Catatan dan langkah berikutnya<textarea id=memoInput class=field rows=5 maxlength=500>" +
+          esc(s.memo || "") +
+          "</textarea></label>",
+        null,
+        "Simpan",
+        () => {
+          s.memo = memoInput.value.trim();
+          touch(s.p, s.id);
+          render();
+        },
+      );
+    }
+    function drawProjects() {
+      let key = findProject.value.trim().toLowerCase(),
+        ids = projects.map((_, p) => p).filter(visibleProject),
+        gs = [
+          ids,
+          ids.filter(risk),
+          ids.filter(stale),
+          projects.map((_, p) => p).filter((p) => projects[p][5] && !projects[p][6]),
+        ];
+      if (!archives && group === 3) group = 0;
+      let detail = state.detail && visibleProject(state.sel),
+        p = state.sel,
+        owner = state.owner;
+      projectList.hidden = !!detail;
+      $("#focus").hidden = !detail;
+      if (!detail) {
+        groups.innerHTML = ["Aktif", "Perlu perhatian", "Tanpa aktivitas ≥ 7 hari", "Arsip"]
+          .map(
+            (l, i) =>
+              `<button class="${group === i ? "on" : ""}" onclick="setGroup(${i})">${l} <small>${gs[i].length}</small></button>`,
+          )
+          .join("");
+        let items = gs[group].filter((i) =>
+          [projects[i][0], info(i).lead, info(i).goal, ...rows(i).map((t) => t.title)]
+            .join(" ")
+            .toLowerCase()
+            .includes(key),
+        );
+        records.innerHTML =
+          '<div class="wideRow quiet"><span>Proyek</span><span>Penanggung jawab</span><span>Progres</span><span>Status</span><span>Target</span></div>' +
+          items
+            .map(
+              (i) =>
+                `<div class=wideRow onclick="if(!event.target.closest('button'))this.querySelector('button').click()"><button class="cut" onclick="${group === 3 ? "archiveProject" : "choose"}(${i})">${mark(i)}<b class=cut>${esc(projects[i][0])}</b></button><span>${esc(info(i).lead || "—")}</span><span>${last(i) ? last(i)[1] + "%" : "—"}<div class=track><div style="width:${last(i)?.[1] || 0}%"></div></div></span><span>${badge(i)}</span><span>${nice(info(i).due)}</span></div>${group === 3 ? `<div class=row><button onclick="archiveProject(${i})">Pulihkan</button><button class=danger onclick="removeProject(${i})">Hapus</button></div>` : ""}`,
+            )
+            .join("") +
+          (items.length ? "" : "<p>Tidak ada proyek yang cocok.</p>");
+        return;
+      }
+      let a = projects[p],
+        b = info(p),
+        n = state.notes[p],
+        r = last(p),
+        t = state.tab || 0,
+        s = live(p).find((x) => x.id === n[6]) || live(p)[0];
+
+      let tabs = ["Ringkasan", "Tugas", "Laporan", ...(owner ? [] : ["Pengembangan"])];
+      let overview = `${owner ? "" : `<div class=continue7>${ico("terminal")}<div><b>${esc(s?.name || "Mulai sesi baru")}</b><small>${esc(s?.memo || n[3] || "Belum ada langkah berikutnya.")}</small></div><button class=outline onclick="memory(${p})">Riwayat</button><button class=primary onclick="${s ? "pick(" + s.id + ")" : "add(" + p + ")"}">${s ? "Lanjutkan" : "Buat sesi"} ${ico("arrow")}</button></div>`}<div class=stats>${[
+        ["Penanggung jawab", b.lead || "Belum ditunjuk"],
+        ["Target selesai", nice(b.due)],
+        ["Tahap", phases[n[0]]],
+        ["Tugas selesai", rows(p).length - openCount(p) + " dari " + rows(p).length],
+      ]
+        .map(([k, v]) => "<div><small>" + k + "</small><b>" + esc(v) + "</b></div>")
+        .join("")}</div>
+ <div class=split3><div><div class=panel><div class=row><h2>Tren progres</h2><select aria-label="Periode" class=push onchange="period=+this.value;drawProjects()">${[7, 30, 90].map((i) => "<option " + (i === period ? "selected" : "") + ' value="' + i + '">' + i + " hari</option>").join("")}</select></div>${chart(p)}</div>
+ <div class=panel><div class=row><h2>Update proyek</h2><button class="push purple" onclick="note(${p})">Catat progres</button></div>
+ ${[
+   ["Capaian terakhir", n[1]],
+   ["Hambatan", n[2]],
+   ["Keputusan yang dibutuhkan", b.decision],
+   ["Langkah berikutnya", n[3]],
+ ]
+   .map(([k, v]) =>
+     v ? "<div class=label3>" + k + "</div><div class=body3>" + esc(v) + "</div>" : "",
+   )
+   .join("")}
+ <div class=row style="margin-top:15px"><small>${esc(n[7])} · ${stamp(n[8])}</small><button class="push purple" onclick="memory(${p})">Riwayat</button></div></div>${feed7(p)}</div>
+ <div><div class=panel><div class=row><h2>Akses aplikasi</h2><button class="push purple" onclick="linksForm(${p})">Kelola</button></div>
+ ${b.links.map(([l, url], i) => `<div class="urlrow row">${ico("layers")}<div class=grow><b>${esc(l)}</b>${new URL(url).hostname.endsWith(".example.com") ? '<small title="URL contoh">' + esc(url) + "</small>" : '<a target="_blank" rel="noopener noreferrer" href="' + attr(url) + '">' + esc(url) + "</a>"}</div><button title="Salin URL" onclick="copyURL(${p},${i},this)">${ico("copy")}</button></div>`).join("") || "<p>Belum ada tautan.</p>"}
+ ${b.links.some((x) => x[1].includes(".example.com")) ? "<p class=quiet>URL example.com adalah contoh. Ganti lewat Kelola untuk membuka aplikasi.</p>" : ""}</div>
+ <div class=panel><div class=row><h2>Target terdekat</h2><button class="push purple" onclick="profile(${p})">Ubah</button></div><p>${esc(b.milestone || "Belum ditetapkan")}</p><div class=quiet>${r ? "Laporan " + nice(r[0]) + " · " + (r[1] === r[2] ? "Sesuai rencana" : Math.abs(r[1] - r[2]) + " poin " + (r[1] < r[2] ? "di bawah" : "di atas") + " rencana") : "Belum ada laporan"}</div></div></div></div>`;
+      $("#focus").innerHTML =
+        `<div class="pageHead row wrap">${mark(p)}<div class=grow><div class="row wrap"><h1>${esc(a[0])}</h1>${badge(p)}</div><p class=desc>${esc(a[3] || b.goal)}</p></div><button class=outline onclick="profile(${p})">Edit profil</button><button class=primary onclick="report(${p})">+ Laporan</button></div>
+ <div class=tabs3>${tabs.map((l, i) => `<button class="${t === i ? "under" : ""}" onclick="state.tab=${i};render()">${l}</button>`).join("")}</div>
+ ${
+   t === 0
+     ? overview
+     : t === 1
+       ? `<div class=row><h2>${openCount(p)} tugas terbuka</h2><button onclick="taskPage(${p})">Lihat semua ↗</button><button class="push primary" onclick="taskForm(${p})">+ Tugas</button></div>${rows(p).map(taskRow).join("") || "<p class=quiet>Belum ada tugas. Gunakan + Tugas untuk memulai.</p>"}`
+       : t === 2
+         ? `<div class=panel><h2>Progres yang dilaporkan tim</h2><p class=quiet>Persentase aktual dan rencana dicatat per tanggal secara manual, terpisah dari jumlah tugas selesai.</p>${b.reports
+             .slice()
+             .reverse()
+             .map(
+               (v) =>
+                 `<div class="urlrow row"><strong>${nice(v[0])}</strong><span class=grow>${esc(v[3])}</span>Aktual ${v[1]}% · Rencana ${v[2]}% <button class=outline onclick="report(${p},'${v[0]}')">Edit</button></div>`,
+             )
+             .join("")}</div>`
+         : `<div class=panel><div class=row><h2>Workspace</h2><button class="push outline" onclick="editProject(${p})">Edit proyek</button><button onclick="archiveProject(${p})">Arsipkan</button></div><p>${pathFor(p)} · ${esc(a[2])} · ${esc(n[4])}</p><p>${esc(n[9] || "Belum ada keputusan teknis.")}</p><button class=purple onclick="memory(${p})">${diff(p, past(p)[0]).length ? "Konteks berubah · Tinjau" : "Riwayat konteks"}</button><div class="row resume">${ico("terminal")}${esc(s?.name || "Terminal")}<button class="primary push" onclick="${s ? "pick(" + s.id + ")" : "add(" + p + ")"}">Lanjutkan</button></div>${live(
+             p,
+           )
+             .map(
+               (v) =>
+                 '<button onclick="pick(' +
+                 v.id +
+                 ')">' +
+                 ico("terminal") +
+                 esc(v.name) +
+                 "</button>",
+             )
+             .join("")}</div>`
+ }`;
+    }
+    function profile(p) {
+      let b = info(p),
+        fields = ["lead", "due", "milestone", "decision"];
+      show(
+        "Profil proyek",
+        fields
+          .map(
+            (k, i) =>
+              "<label>" +
+              [
+                "Penanggung jawab",
+                "Target selesai",
+                "Target terdekat",
+                "Keputusan yang dibutuhkan",
+              ][i] +
+              '<input maxlength=220 type="' +
+              (i === 1 ? "date" : "text") +
+              '" id="bf' +
+              i +
+              '" value="' +
+              attr(b[k]) +
+              '"></label>',
+          )
+          .join("") +
+          "<label>Tahap<select class=field id=stage3>" +
+          options(phases, state.notes[p][0]) +
+          "</select></label>",
+        null,
+        "Simpan",
+        () => {
+          fields.forEach((k, i) => (b[k] = $("#bf" + i).value.trim()));
+          state.notes[p][0] = +stage3.value;
+          render();
+        },
+      );
+    }
+    function report(p, date) {
+      let b = info(p),
+        v = b.reports.find((a) => a[0] === (date || day(0))) || [
+          day(0),
+          last(p)?.[1] || 0,
+          last(p)?.[2] || 0,
+          "",
+        ];
+      show(
+        "Laporan progres",
+        '<p>Masukkan estimasi penyelesaian proyek. Satu tanggal memuat satu laporan.</p><label>Tanggal<input type=date required max="' +
+          day(0) +
+          '" id=when3 value="' +
+          v[0] +
+          '"></label><div class=editGrid><label>Aktual (%)<input id=actual3 required type=number min=0 max=100></label><label>Rencana (%)<input id=target3 required type=number min=0 max=100></label></div><label>Catatan laporan<textarea class=field id=explain3 maxlength=450></textarea></label><p id=hint3 class=quiet></p>',
+        null,
+        "Simpan laporan",
+        () => {
+          b.reports = b.reports.filter((a) => a[0] !== when3.value);
+          b.reports.push([when3.value, +actual3.value, +target3.value, explain3.value.trim()]);
+          b.reports.sort((x, y) => x[0].localeCompare(y[0]));
+          touch(p);
+          render();
+        },
+      );
+      when3.onchange = () => {
+        let u = b.reports.find((a) => a[0] === when3.value);
+        hint3.textContent = u ? "Menyimpan akan memperbarui laporan tanggal ini." : "Laporan baru";
+        actual3.value = u?.[1] ?? last(p)?.[1] ?? 0;
+        target3.value = u?.[2] ?? last(p)?.[2] ?? 0;
+        explain3.value = u?.[3] || "";
+      };
+      when3.onchange();
+    }
+    function linkRow(l = "", url = "") {
+      linkBox.insertAdjacentHTML(
+        "beforeend",
+        '<div class=linkEditor><input required aria-label="Label" placeholder="Nama" maxlength=40 value="' +
+          attr(l) +
+          '"><input required type=url aria-label="URL" placeholder="https://…" value="' +
+          attr(url) +
+          '"><button type=button title="Hapus tautan" onclick="this.parentNode.remove()">' +
+          ico("close") +
+          "</button></div>",
+      );
+    }
+    function linksForm(p) {
+      let b = info(p),
+        next = [];
+      let submit = () => {
+        b.links = next;
+        render();
+      };
+      submit.validate = () => {
+        try {
+          next = Array.from(linkBox.children, (row) => {
+            let [l, u] = row.querySelectorAll("input"),
+              url = new URL(u.value);
+            if (
+              !l.value.trim() ||
+              !["http:", "https:"].includes(url.protocol) ||
+              url.username ||
+              url.password
+            )
+              throw Error();
+            return [l.value.trim(), url.href];
+          });
+          return true;
+        } catch {
+          urlError.textContent = "Isi nama dan URL HTTP atau HTTPS tanpa kredensial.";
+          return false;
+        }
+      };
+      show(
+        "Kelola tautan",
+        '<p>Tambahkan Production, Staging, dokumentasi, atau tautan lainnya. Hindari URL yang berisi token.</p><div id=linkBox></div><p id=urlError class=danger></p><button type=button class=purple onclick="linkRow()">+ Tambah tautan</button>',
+        null,
+        "Simpan",
+        submit,
+      );
+      modal.classList.add("journal");
+      b.links.forEach((a) => linkRow(...a));
+      if (!b.links.length) linkRow();
+    }
+    async function copyURL(p, i, btn) {
+      let url = info(p).links[i][1];
+      try {
+        await navigator.clipboard.writeText(url);
+        btn.textContent = "✓";
+        setTimeout(() => (btn.innerHTML = ico("copy")), 1300);
+      } catch {
+        show(
+          "Salin URL",
+          "<textarea readonly class=field id=copy3>" + esc(url) + "</textarea>",
+          null,
+          "Tutup",
+        );
+        copy3.select();
+      }
+    }
+    function snap(p) {
+      const n = state.notes[p],
+        s = state.list.find((x) => x.id === n[6] && x.p === p);
+      return {
+        at: n[8],
+        fields: [n[1], n[2], n[9] || "", n[3]],
+        source: n[7],
+        env: n[4],
+        branch: projects[p][2],
+        sid: s?.id,
+        session: s?.name,
+        tasks: rows(p)
+          .filter((x) => x.status !== 2)
+          .map((x) => ({ id: x.id, title: x.title, status: x.status })),
+      };
+    }
+    function past(p) {
+      if (!state.journal[p]) state.journal[p] = [snap(p)];
+      return state.journal[p];
+    }
+    function diff(p, v) {
+      let a = snap(p),
+        warnings = [];
+      if (v.branch !== a.branch)
+        warnings.push("Branch berubah dari " + v.branch + " ke " + a.branch);
+      if (v.env !== a.env) warnings.push("Versi atau lingkungan berubah");
+      if (JSON.stringify(v.tasks) !== JSON.stringify(a.tasks))
+        warnings.push("Daftar tugas terbuka berubah");
+      if (v.sid && !live(p).some((s) => s.id === v.sid)) warnings.push("Sesi asal telah ditutup");
+      return warnings;
+    }
+    const labels = ["Perubahan terakhir", "Hambatan", "Keputusan teknis", "Langkah berikutnya"];
+    function note(p) {
+      const n = state.notes[p],
+        a = past(p)[0],
+        values = [...a.fields, n[4], n[7]];
+      const optionsList = live(p)
+        .map(
+          (s) =>
+            '<option value="' +
+            s.id +
+            '" ' +
+            (s.id === n[6] ? "selected" : "") +
+            ">" +
+            esc(s.name) +
+            "</option>",
+        )
+        .join("");
+      show(
+        "Catat progres · " + projects[p][0],
+        '<p>Catatan ini akan muncul saat proyek dibuka kembali.</p><label>Sesi terkait<select id=related class=field><option value="">Tanpa sesi</option>' +
+          optionsList +
+          "</select></label><div class=editGrid>" +
+          [...labels, "Lingkungan dan versi", "Sumber catatan"]
+            .map(
+              (name, i) =>
+                "<label>" +
+                name +
+                "<textarea id=m" +
+                i +
+                ' class=field rows="' +
+                (i < 4 ? 3 : 1) +
+                '" maxlength=500>' +
+                esc(values[i] || "") +
+                "</textarea></label>",
+            )
+            .join("") +
+          "</div>",
+        null,
+        "Simpan versi",
+        () => {
+          [1, 2, 9, 3, 4, 7].forEach((k, i) => (n[k] = $("#m" + i).value.trim()));
+          n[7] ||= "Catatan developer";
+          n[8] = Date.now();
+          n[6] = Number(related.value);
+          touch(p);
+          past(p).unshift(snap(p));
+          render();
+        },
+      );
+      modal.classList.add("journal");
+    }
+    function memory(p, i = 0) {
+      const versions = past(p),
+        v = versions[i],
+        changes = diff(p, v),
+        related = live(p).find((t) => t.id === v.sid);
+      if (modal.open) modal.close();
+      const brief = [
+        projects[p][0] + " · " + v.branch,
+        stamp(v.at) + " · " + v.source,
+        ...v.fields.map((x, j) => labels[j] + " — " + (x || "Belum tercatat")),
+        "Tugas saat dicatat — " + (v.tasks.map((t) => t.title).join(", ") || "Tidak ada"),
+        ...changes,
+      ].join("\n");
+      const tabs = versions
+        .map(
+          (item, j) =>
+            `<button class="${i === j ? "active" : ""}" onclick="memory(${p},${j})"><strong>${j ? "Versi " + (versions.length - j) : "Terbaru"}</strong><small>${stamp(item.at)}</small></button>`,
+        )
+        .join("");
+      const tasks = rows(p).filter((t) => t.status !== 2);
+      show(
+        "Riwayat konteks · " + projects[p][0],
+        `<div class="versions">${tabs}</div>
+ <div class="row wrap meta">${ico("git")} ${esc(v.branch)} · ${esc(v.env || "Versi belum dicatat")}</div>
+ <p class=tiny>${esc(v.source)} · ${esc(v.session || "Tanpa sesi")} · ${stamp(v.at)}</p>
+ ${changes.length || i ? "<div class=warning>" + [...(i ? ["Anda membaca versi lama"] : []), ...changes].map(esc).join("<br>") + "</div>" : ""}
+ <div class=timeline>${v.fields.map((x, j) => '<div class="step st' + j + '"><small>' + labels[j] + "</small><div>" + esc(x || "Tidak tercatat") + "</div></div>").join("")}</div>
+ <details><summary>Tugas saat dicatat (${v.tasks.length})</summary>${v.tasks.map((t) => "<p>" + esc(t.title) + " · " + stages[t.status] + "</p>").join("")}</details>
+ <details><summary>Ringkasan untuk disalin</summary><textarea class=field readonly rows=7 onclick="this.select()">${esc(brief)}</textarea></details>
+ ${visibleProject(p) ? `<div class=row style="margin-top:18px"><b>Tugas terbuka sekarang</b><button class="push purple" onclick="modal.close();note(${p})">Catat progres</button></div>${tasks.map((t) => `<button class=jump onclick="modal.close();taskTerminal(${t.id})">${ico("terminal")}${esc(t.title)}<small class=push>${stages[t.status]}</small></button>`).join("") || "<p>Tidak ada tugas terbuka.</p>"}` : ""}`,
+        null,
+        related && visibleProject(p) ? "Buka sesi terkait" : "Kembali",
+        related && visibleProject(p) ? () => pick(related.id) : null,
+      );
+      modal.classList.add("journal");
+      modal.scrollTop = 0;
+    }
+    function options(a, v) {
+      return a
+        .map(
+          (x, i) =>
+            '<option value="' + i + '" ' + (i === v ? "selected" : "") + ">" + esc(x) + "</option>",
+        )
+        .join("");
+    }
+    const flow = [3, 0, 1, 4, 2],
+      colors = ["#858997", "#3774da", "#23956b", "#a5a6af", "#9563ca"];
+    let board = false,
+      query5 = "",
+      drag5 = null;
+    const status5 = (v) =>
+      flow
+        .map(
+          (i) =>
+            '<option value="' +
+            i +
+            '" ' +
+            (i === v ? "selected" : "") +
+            ">" +
+            stages[i] +
+            "</option>",
+        )
+        .join("");
+    function init5() {
+      if (!state.v5) {
+        if (!state.existing5) {
+          state.page = "tasks";
+          state.owner = false;
+          state.tasks.forEach((t, i) => {
+            t.person = ["Fadil", "Aldi", "Fauzi"][i % 3];
+            t.due = day([2, 5, -1, 0, 3, -2, 7][i % 7]);
+            if ([4, 9].includes(i)) t.status = 4;
+            if ([6, 11].includes(i)) t.status = 3;
+            t.steps =
+              i === 0
+                ? [
+                    [true, "Siapkan invoice uji"],
+                    [false, "Catat dua pembayaran"],
+                    [false, "Cocokkan saldo akhir"],
+                  ]
+                : i === 3
+                  ? [
+                      [true, "Impor berkas contoh"],
+                      [false, "Validasi jumlah baris"],
+                    ]
+                  : [];
+          });
+        }
+        state.v5 = true;
+      }
+      state.tasks.forEach((t) => {
+        t.steps ??= [];
+        t.history ??= t.sid ? [t.sid] : [];
+      });
+      board = !!state.board;
+    }
+    function taskPage(p = -1) {
+      scope = p;
+      statusFilter = -1;
+      query5 = "";
+      state.page = "tasks";
+      if (mobile()) side.classList.add("closed");
+      manager.scrollTop = 0;
+      render();
+    }
+    function projectOptions(v) {
+      return projects
+        .map((a, i) =>
+          visibleProject(i)
+            ? '<option value="' +
+              i +
+              '" ' +
+              (v === i ? "selected" : "") +
+              ">" +
+              esc(a[0]) +
+              "</option>"
+            : "",
+        )
+        .join("");
+    }
+    function changeStatus(id, v) {
+      let t = state.tasks.find((x) => x.id === id);
+      if (!t) return;
+      if (t.status !== v) log7(t.p, t.title + " · " + stages[v]);
+      t.status = v;
+      touch(t.p);
+      render();
+    }
+    function taskTerminal(id, fresh = false) {
+      let t = state.tasks.find((x) => x.id === id),
+        s = !fresh && live(t.p).find((x) => x.id === t.sid);
+      if (!s) {
+        s = session(
+          Date.now(),
+          t.p,
+          t.title + (t.history.length ? " · " + (t.history.length + 1) : ""),
+        );
+        state.list.push(s);
+        t.sid = s.id;
+        t.history.push(s.id);
+      }
+      touch(t.p, s.id);
+      pick(s.id);
+    }
+    function taskRow(t, card = false) {
+      const steps = t.steps.length
+          ? "✓ " + t.steps.filter((x) => x[0]).length + "/" + t.steps.length
+          : "",
+        late = t.due && t.due < day(0) && t.status !== 2;
+      return `<div class="work5 ${card === true ? "card5" : ""}" draggable="true" ondragstart="drag5=${t.id};event.dataTransfer.setData('text/plain',drag5)" ondragend="drag5=null" onclick="if(!event.target.closest('select,button'))taskForm(${t.p},${t.id})">
+ <button class=title5 onclick="taskForm(${t.p},${t.id})"><span>${esc(t.title)}</span><small>${esc(projects[t.p][0])} &nbsp; ${steps}</small></button>
+ <div class=meta5><span class="level5 l${t.priority}">${priorities[t.priority]}</span><span class="${late ? "late5" : ""}">${t.due ? (t.due === day(0) ? "Hari ini" : nice(t.due).replace(" " + day(0).slice(0, 4), "")) : "—"}</span><span class="avatar5 cut" title="${attr(t.person || "Belum ditugaskan")}">${esc(
+   t.person
+     ?.trim()
+     .split(/ +/)
+     .map((w) => w[0])
+     .join("")
+     .slice(0, 2)
+     .toUpperCase() || "–",
+ )}</span></div>
+ <div class="row quick5"><select aria-label="Status ${attr(t.title)}" style="--dot:${colors[t.status]}" onchange="changeStatus(${t.id},+this.value)">${status5(t.status)}</select>${state.owner ? "" : '<button title="Buka di terminal" onclick="taskTerminal(' + t.id + ')">' + ico("terminal") + "</button>"}</div></div>`;
+    }
+    function drawTasks() {
+      if (!visibleProject(scope)) scope = -1;
+      taskArea.innerHTML = `<div class="row wrap"><h1>Tugas</h1><div class="push modes"><button class="${!board ? "yes" : ""}" onclick="state.board=board=false;save();drawTasks()">${ico("tasks")}Daftar</button><button class="${board ? "yes" : ""}" onclick="state.board=board=true;save();drawTasks()"><svg viewBox="0 0 24 24"><path d="M4 5v14M12 5v8M20 5v11" stroke-width="3"/></svg>Kanban</button></div><button class=primary onclick="taskForm(scope<0?state.p:scope)">+ Tugas</button></div>
+ <div class="row filters f5"><input placeholder="Cari tugas atau PIC" aria-label="Cari tugas atau PIC" value="${attr(query5)}" oninput="query5=this.value;paint5()"><select aria-label="Filter proyek" onchange="scope=+this.value;paint5()"><option value="-1">Semua proyek</option>${projectOptions(scope)}</select><select aria-label="Filter status" onchange="statusFilter=+this.value;paint5()"><option value="-1">Semua status</option>${status5(statusFilter)}</select><small id=total5 class=push></small></div><div id=worklist></div>`;
+      paint5();
+    }
+    function paint5() {
+      let all = state.tasks
+        .filter(
+          (t) =>
+            visibleProject(t.p) &&
+            (scope < 0 || scope === t.p) &&
+            (statusFilter < 0 || t.status === statusFilter) &&
+            [t.title, t.person, t.desc]
+              .join(" ")
+              .toLowerCase()
+              .includes(query5.trim().toLowerCase()),
+        )
+        .sort((a, b) => a.priority - b.priority);
+      total5.textContent =
+        all.filter((t) => t.status === 2).length + " dari " + all.length + " selesai";
+      worklist.className = board ? "board5" : "list5";
+      worklist.innerHTML =
+        flow
+          .filter((i) => statusFilter < 0 || i === statusFilter)
+          .map((i) => {
+            let items = all.filter((t) => t.status === i);
+            if (!board && !items.length) return "";
+            return `<section class=group5 ondragover="if(drag5!==null){event.preventDefault();this.classList.add('over5')}" ondragleave="if(!this.contains(event.relatedTarget))this.classList.remove('over5')" ondrop="event.preventDefault();if(drag5!==null)changeStatus(drag5,${i});drag5=null">
+ <div class="row head5"><i style="background:${colors[i]}"></i>${stages[i]} <small>${items.length}</small><button class=push title="Tambah tugas ${stages[i]}" onclick="taskForm(scope<0?state.p:scope,null,${i})">${ico("plus")}</button></div>
+ ${items.map((t) => taskRow(t, board)).join("") || "<small class=empty5>Belum ada tugas</small>"}</section>`;
+          })
+          .join("") || "<p>Tidak ada tugas yang cocok.</p>";
+    }
+    function taskForm(p, id = null, stage = statusFilter < 0 ? 0 : statusFilter) {
+      let t = state.tasks.find((x) => x.id === id);
+      if (!projects.some((_, i) => visibleProject(i))) {
+        editProject();
+        return;
+      }
+      let logs = (t?.history || [])
+        .map((sid) => state.list.find((x) => x.id === sid))
+        .filter(Boolean)
+        .reverse();
+      drawer5.innerHTML = `<form id=edit5><button hidden style="display:none" value=save></button><div class="row top5"><b>${t ? "Detail tugas" : "Tugas baru"}</b><button type=button class=push title="Tutup panel" onclick="drawer5.close()">${ico("close")}</button></div>
+ <div class=body5><input aria-label="Judul tugas" id=tt required pattern=".*\\S.*" maxlength=110 placeholder="Judul tugas" value="${attr(t?.title || "")}">
+ <textarea aria-label="Deskripsi" id=td rows=3 maxlength=1200 placeholder="Deskripsi atau hasil yang diharapkan">${esc(t?.desc || "")}</textarea>
+ <label>Proyek<select id=tp required>${projectOptions(p)}</select></label>
+ <label>Status<select id=tst>${status5(t?.status ?? stage)}</select></label>
+ <label>Prioritas<select id=tpr>${options(priorities, t?.priority ?? 1)}</select></label>
+ <label>PIC<input id=person5 maxlength=48 placeholder="Nama penanggung jawab" list=people5 value="${attr(t?.person || "")}"></label>
+ <datalist id=people5>${[...new Set(cfg.people.filter((m) => m.live).map((m) => m.name))].map((x) => '<option value="' + attr(x) + '"></option>').join("")}</datalist>
+ <label>Tenggat<input type=date id=due5 value="${t?.due || ""}"></label>
+ <div class="row section5"><b>Subtugas</b><small id=ratio5></small></div><div id=steps5></div>
+ <button type=button class=purple onclick="addStep5()">+ Tambah subtugas</button>
+ ${
+   state.owner
+     ? ""
+     : `<div class="row section5"><b>Sesi terminal</b><small>${logs.length}</small></div>
+ <button class="open5 row" value=open>${ico("terminal")}${logs.some((s) => s.id === t.sid && !s.end) ? "Lanjutkan di terminal" : "Buka di terminal"}</button>
+ ${logs.map((s) => (s.end ? `<details><summary>${esc(s.name)} · Ditutup ${stamp(s.end)}</summary><pre>${s.out || "Tanpa output"}</pre></details>` : `<button value="${s.id}" class="row jump">${ico("terminal")}<span class=cut>${esc(s.name)}</span><small class=push>Aktif</small></button>`)).join("")}
+ ${logs.length ? "<button class=purple value=new>+ Sesi baru</button>" : ""}
+ <small>Perubahan disimpan saat membuka terminal simulasi.</small>`
+ }
+ </div><div class="row bottom5">${t ? '<button type=button class=danger onclick="deleteTask(' + id + ')">Hapus</button>' : ""}<button type=button class=push onclick="drawer5.close()">Batal</button><button class=primary value=save>Simpan</button></div></form>`;
+      for (let row of t?.steps || []) addStep5(...row);
+      ratioUpdate();
+      edit5.onkeydown = (e) => {
+        if (e.key === "Enter" && e.target.tagName === "INPUT") {
+          e.preventDefault();
+          if (e.target.closest("#steps5")) addStep5();
+          else edit5.requestSubmit();
+        }
+      };
+      edit5.onsubmit = (e) => {
+        e.preventDefault();
+        let dest = +tp.value,
+          act = e.submitter?.value || "save",
+          same = p === dest;
+        let v = {
+          id: id || Date.now(),
+          title: tt.value.trim(),
+          desc: td.value.trim(),
+          person: person5.value.trim(),
+          due: due5.value,
+          priority: +tpr.value,
+          status: +tst.value,
+          p: dest,
+          sid: same ? t?.sid || 0 : 0,
+          history: same ? t?.history || [] : [],
+          steps: [...steps5.children]
+            .map((row) => [row.children[0].checked, row.children[1].value.trim()])
+            .filter((a) => a[1]),
+        };
+        if (!v.title) return;
+        if (
+          !same &&
+          logs.length &&
+          !confirm(
+            "Pindahkan tugas? Sesi lama tetap tersimpan di proyek asal dan akan dilepas dari tugas ini.",
+          )
+        )
+          return;
+        if (!t || v.status !== t.status || dest !== p || t.title !== v.title)
+          log7(dest, v.title + " · " + stages[v.status]);
+        if (t) Object.assign(t, v);
+        else state.tasks.push(v);
+        drawer5.close();
+        touch(dest);
+        state.sel = dest;
+        if (scope >= 0) scope = dest;
+        if (statusFilter !== v.status) statusFilter = -1;
+        if (!t) query5 = "";
+        if (act === "save") render();
+        else if (+act && same) {
+          v.sid = t.sid = +act;
+          touch(dest, +act);
+          pick(+act);
+        } else taskTerminal(v.id, act === "new");
+      };
+      drawer5.showModal();
+      drawer5.querySelector(".body5").scrollTop = 0;
+    }
+    function addStep5(done = false, name = "") {
+      let row = document.createElement("div");
+      row.className = "row";
+      row.innerHTML = `<input type=checkbox aria-label="Selesai" onchange="ratioUpdate()" ${done ? "checked" : ""}><input placeholder="Nama subtugas" maxlength=140 value="${attr(name)}"><button type=button title="Hapus subtugas" onclick="this.parentElement.remove();ratioUpdate()">${ico("close")}</button>`;
+      steps5.append(row);
+      if (!name) row.children[1].focus();
+      ratioUpdate();
+    }
+    function ratioUpdate() {
+      ratio5.textContent =
+        steps5.querySelectorAll(":checked").length + " / " + steps5.children.length;
+    }
+    function deleteTask(id) {
+      drawer5.close();
+      show("Hapus tugas?", "<p>Sesi terminal tetap tersimpan.</p>", null, "Hapus", () => {
+        state.tasks = state.tasks.filter((t) => t.id !== id);
+        render();
+      });
+    }
+    function editProject(p) {
+      let a = projects[p],
+        root = a ? a[4] || "~/Projects/" + a[1] : "";
+      const submit = () => {
+        let loc = folderInput.value.trim().replace(/\/+$/, "");
+        let data = [
+          projectName.value.trim(),
+          loc.split("/").pop(),
+          a?.[2] || "main",
+          descriptionInput.value.trim(),
+          loc,
+          false,
+          false,
+        ];
+        if (a) projects[p] = data;
+        else {
+          p = projects.length;
+          projects.push(data);
+          state.notes[p] = [0, "", "", "", "", Date.now(), 0, "Catatan developer", Date.now()];
+        }
+        data[2] = branchField.value.trim() || "main";
+        state.notes[p][0] = +phaseField.value;
+        past(p);
+        state.sel = p;
+        state.detail = true;
+        state.tab = 0;
+        group = 0;
+        archives = false;
+        findProject.value = "";
+        q.value = "";
+        render();
+      };
+      submit.validate = () => {
+        let loc = folderInput.value.trim().replace(/\/+$/, "");
+        err.textContent = !projectName.value.trim()
+          ? "Isi nama proyek."
+          : !/^(~?\/).+/.test(loc) ||
+              loc
+                .split("/")
+                .slice(1)
+                .some((s) => !s || s === "." || s === "..")
+            ? "Gunakan path lengkap seperti ~/Projects/orbit."
+            : projects.some((v, i) => i !== p && !v[6] && (v[4] || "~/Projects/" + v[1]) === loc)
+              ? "Folder sudah terdaftar. Periksa juga arsip."
+              : "";
+        return !err.textContent;
+      };
+      show(
+        a ? "Edit proyek" : "Tambah proyek",
+        '<label>Nama proyek<input id=projectName required maxlength=55 placeholder="Orbit"></label><label>Lokasi folder<input id=folderInput required maxlength=260 placeholder="~/Projects/orbit"></label><label>Tahap<select class=field id=phaseField>' +
+          options(phases, a ? state.notes[p][0] : 0) +
+          '</select></label><label>Branch<input id=branchField maxlength=70></label><label>Deskripsi (opsional)<input id=descriptionInput maxlength=150 placeholder="Tujuan proyek"></label><p class=tiny>Simulasi menyimpan alamat folder di browser tanpa membaca file lokal.' +
+          (a && live(p).length ? " Tutup semua sesi untuk mengubah lokasi." : "") +
+          "</p><p id=err role=alert></p>",
+        null,
+        a ? "Simpan" : "Tambah",
+        submit,
+      );
+      branchField.value = a?.[2] || "main";
+      projectName.value = a?.[0] || "";
+      folderInput.value = root;
+      folderInput.readOnly = !!a && !!live(p).length;
+      descriptionInput.value = a?.[3] || "";
+      projectName.focus();
+    }
+    function archiveProject(p) {
+      let a = projects[p];
+      if (a[5]) {
+        a[5] = false;
+        archives = false;
+        findProject.value = "";
+        render();
+        return;
+      }
+      if (live(p).length) {
+        show(
+          "Sesi masih terbuka",
+          "<p>Tutup " +
+            live(p).length +
+            " sesi di " +
+            esc(a[0]) +
+            " sebelum mengarsipkan proyek.</p>",
+          null,
+          "Buka terminal",
+          () => workspace(p),
+        );
+        return;
+      }
+      show(
+        "Arsipkan " + a[0] + "?",
+        "<p>Proyek akan disembunyikan dari sidebar. Riwayat sesi tetap tersedia.</p>",
+        null,
+        "Arsipkan",
+        () => {
+          a[5] = true;
+          render();
+        },
+      );
+    }
+    function removeProject(p) {
+      if (rows(p).length) {
+        show(
+          "Proyek masih memiliki tugas",
+          "<p>Pulihkan proyek dan pindahkan atau hapus tugas terlebih dahulu.</p>",
+          null,
+          "Kembali",
+        );
+        return;
+      }
+      show(
+        "Hapus " + projects[p][0] + "?",
+        "<p>Registrasi proyek dan riwayat sesi simulasi akan dihapus permanen dari browser ini. Folder asli tidak terpengaruh.</p>",
+        null,
+        "Hapus",
+        () => {
+          projects[p] = ["", "", "", "", "", true, true];
+          delete state.journal[p];
+          state.list = state.list.filter((s) => s.p !== p);
+          render();
+        },
+      );
+    }
+
+    const $ = (s) => document.querySelector(s),
+      side = $("aside"),
+      mobile = () => innerWidth <= 740;
+    document.querySelectorAll("[data-i]").forEach((e) => (e.innerHTML = ico(e.dataset.i)));
+    const projects = [
+      ["OfficeHub 360", "officehub-360", "feat/billing"],
+      ["Recovery 360", "recovery-360", "main"],
+      ["PROQUONE", "proquone", "docs/demo"],
+      ["Facinova 360", "facinova-360", "main"],
+    ];
+    const esc = (s) =>
+      String(s).replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+    const pathFor = (p) => esc(projects[p][4] || "~/Projects/" + projects[p][1]);
+    let cfg;
+    const prompt = (p) =>
+      "<span class=blue>" +
+      pathFor(p) +
+      "</span>" +
+      (cfg && effective7(p).branch === false
+        ? ""
+        : " <span class=purple>git:(" + esc(projects[p][2]) + ")</span>");
+    const line = (p, c) => prompt(p) + "\n<span class=green>❯</span> " + esc(c) + "\n";
+    function answer(p, c) {
+      let n = esc(projects[p][1]),
+        b = esc(projects[p][2]);
+      switch (c) {
+        case "pwd":
+          return pathFor(p).replace(/^~/, "/Users/demo");
+        case "ls":
+          return "<span class=blue>apps/   docs/   packages/</span>   package.json   README.md";
+        case "git status":
+          return (
+            "On branch <span class=purple>" +
+            b +
+            "</span>\n" +
+            (p
+              ? "nothing to commit, working tree clean"
+              : "Changes not staged for commit:\n  <span class=yellow>modified:   apps/web/src/billing.tsx\n  modified:   apps/api/src/invoices.ts</span>")
+          );
+        case "pnpm test":
+          return (
+            "\n <b class=purple>RUN</b>  " +
+            n +
+            "\n\n <span class=green>✓</span> tests/projects.test.ts <span class=dim>(8 tests)</span>\n <span class=green>✓</span> tests/" +
+            (p ? "routes" : "billing") +
+            ".test.ts <span class=dim>(12 tests)</span>\n <span class=green>✓</span> tests/session.test.ts <span class=dim>(4 tests)</span>\n\n Test Files  <b class=green>3 passed</b> (3)\n      Tests  <b class=green>24 passed</b> (24)\n   Duration  842ms"
+          );
+        case "pnpm dev":
+          return "<span class=green>Ready</span> · " + n + " · localhost:5173 (simulasi)";
+        case "help":
+          return "Simulasi · pwd, ls, git status, pnpm dev, pnpm test, clear, exit";
+        default:
+          return "<span class=yellow>Perintah belum tersedia di simulasi. Ketik help.</span>";
+      }
+    }
+    const session = (id, p, name, commands = []) => ({
+      id,
+      p,
+      name,
+      h: commands,
+      out: commands.map((c) => line(p, c) + answer(p, c) + "\n\n").join(""),
+    });
+    let state = {
+      id: 1,
+      p: 0,
+      list: [
+        session(1, 0, "Billing workflow", ["git status", "pnpm test"]),
+        session(2, 0, "Dev server", ["pnpm dev"]),
+        session(3, 0, "Permission audit", ["ls"]),
+        session(4, 1, "Import funding", ["git status"]),
+        session(5, 1, "API tests", ["pnpm test"]),
+        session(6, 2, "Demo preparation", ["pwd"]),
+        session(7, 3, "Tenant workflow", ["ls"]),
+      ],
+    };
+    try {
+      state = JSON.parse(localStorage.orbitFinal7) || state;
+    } catch {}
+    if (state.projects) projects.splice(0, projects.length, ...state.projects);
+    state.projects = projects;
+    init();
+    init5();
+    if (!state.cfg) {
+      state.page = "projects";
+      state.detail = true;
+      state.sel = 0;
+      state.tab = 0;
+    }
+    cfg = state.cfg ??= {
+      name: "RAXZA",
+      size: 15,
+      dense: false,
+      branch: true,
+      prefix: "Terminal",
+      people: [
+        { name: "Fadil", role: 1, live: true, access: [2, 2, 2, 2, 2] },
+        { name: "Aldi", role: 0, live: true, access: [] },
+        { name: "Fauzi", role: 1, live: true, access: [2, 1, 2, 2, 1] },
+      ],
+    };
+    const roles6 = ["Owner", "Developer", "Viewer"],
+      rights = ["Tanpa akses", "Lihat", "Edit"],
+      panels6 = ["Umum", "Terminal", "Anggota", "Akses proyek"];
+    function initUI6() {
+      document.body.classList.toggle("config7", state.page === "settings");
+      document.body.classList.toggle("less7", !!cfg.reduce);
+      document.body.style.setProperty("--a7", colors7[cfg.color || 0]);
+      document.body.classList.toggle("compact6", cfg.dense);
+      term.style.fontSize = effective7(state.p).size + "px";
+      cmd.style.fontSize = effective7(state.p).size + "px";
+      org6.textContent = cfg.name;
+      document.title = "Orbit · " + cfg.name;
+    }
+    function initials6(n) {
+      return esc(
+        n
+          .trim()
+          .split(/\s+/)
+          .map((x) => x[0])
+          .join("")
+          .slice(0, 2)
+          .toUpperCase(),
+      );
+    }
+    function update6(msg = "Perubahan tersimpan") {
+      render();
+      let el = document.getElementById("saved6");
+      if (el) el.textContent = document.body.dataset.nosave ? "Gagal menyimpan" : msg;
+    }
+    Object.assign(ICON, {
+      sliders:
+        '<path d="M3 7h3m5 0h10M3 17h10m5 0h3"/><circle cx="8.5" cy="7" r="2.5"/><circle cx="15.5" cy="17" r="2.5"/>',
+      people:
+        '<circle cx="9" cy="8" r="4"/><path d="M2 20v-1a7 5 0 0 1 14 0v1M16 4a4 4 0 0 1 0 8m2 3q4 1 4 5"/>',
+      shield: '<path d="M12 2l9 4v5q0 7-9 11-9-4-9-11V6Z M8 12l3 3 5-6"/>',
+      keys: '<rect x="2" y="5" width="20" height="14" rx="3"/><path d="M6 9h.1M10 9h.1M14 9h.1M18 9h.1M6 12h.1M10 12h.1M14 12h.1M18 12h.1M8 15h8"/>',
+      palette:
+        '<path d="M12 22a10 10 0 1 1 10-10c0 5-4 4-7 4s0 6-3 6Z"/><circle cx="7" cy="11" r="1"/><circle cx="11" cy="7" r="1"/><circle cx="16" cy="9" r="1"/>',
+      archive: '<rect x="3" y="4" width="18" height="5" rx="1"/><path d="M5 9v11h14V9M10 13h4"/>',
+    });
+    panels6.push("Tampilan", "Pintasan", "Arsip");
+    let page6 = state.prefTab || 0,
+      prevScroll = 0;
+    const categories7 = ["sliders", "terminal", "people", "shield", "palette", "keys", "archive"],
+      colors7 = ["#265ad9", "#7253c9", "#087864", "#364152"];
+    cfg.overrides ??= {};
+    function effective7(p) {
+      return { ...cfg, ...cfg.overrides[p] };
+    }
+    function nav7() {
+      let k = look7.value.trim().toLowerCase(),
+        items = [0, 4, 1, 5, 2, 3, 6].filter((i) =>
+          (
+            panels6[i] +
+            " " +
+            [
+              "profil nama workspace tugas kanban daftar",
+              "git teks font branch sesi",
+              "tim profil pengguna",
+              "izin tim matriks",
+              "warna sidebar animasi ringkas",
+              "keyboard tombol",
+              "proyek sesi lama",
+            ][i]
+          )
+            .toLowerCase()
+            .includes(k),
+        );
+      navprefs.innerHTML =
+        items
+          .map(
+            (i) =>
+              `<button aria-current="${page6 === i ? "page" : "false"}" onclick="setting6(${i})">${ico(categories7[i])}${panels6[i]}</button>`,
+          )
+          .join("") || "<p class=quiet>Tidak ada hasil.</p>";
+    }
+    function setting6(i = 0) {
+      look7.value = "";
+      if (state.page !== "settings") {
+        state.before7 = state.page;
+        prevScroll = manager.scrollTop;
+        look7.value = "";
+      }
+      page6 = state.prefTab = i;
+      state.page = "settings";
+      if (mobile()) side.classList.add("closed");
+      render();
+      manager.scrollTop = 0;
+    }
+    function back7() {
+      state.page = state.before7 || "projects";
+      if (mobile()) side.classList.add("closed");
+      render();
+      manager.scrollTop = prevScroll;
+    }
+    function reset7() {
+      show(
+        "Pulihkan preferensi?",
+        "<p>Tampilan, urutan proyek, tampilan tugas dan preferensi terminal semua proyek akan kembali ke bawaan. Profil, tim, akses, proyek dan riwayat tetap tersimpan.</p>",
+        null,
+        "Pulihkan",
+        () => {
+          Object.assign(cfg, {
+            dense: false,
+            branch: true,
+            size: 15,
+            prefix: "Terminal",
+            overrides: {},
+            order: 0,
+            color: 0,
+            reduce: false,
+          });
+          state.board = board = false;
+          state.scope7 = -1;
+          update6("Preferensi dipulihkan");
+        },
+      );
+    }
+    const block7 = (name, body) =>
+      `<section class=group7><h2>${name}</h2><div class=box7>${body}</div></section>`;
+    const line7 = (label, hint, control) =>
+      `<div class=line6><div><b>${label}</b><small>${hint}</small></div>${control}</div>`;
+    function terminal7(k, v) {
+      const p = state.scope7;
+      if (p < 0) cfg[k] = v;
+      else (cfg.overrides[p] ??= {})[k] = v;
+      update6();
+    }
+    function draw6() {
+      nav7();
+      let people = cfg.people,
+        me = people[0];
+      if (!visibleProject(state.scope7)) state.scope7 = -1;
+      let p = state.scope7,
+        c = effective7(p);
+      settings6.innerHTML = `<div class=top7><span>Pengaturan</span><span>/</span><b>${panels6[page6]}</b><button class=push onclick="reset7()">${ico("refresh")}Pulihkan bawaan</button></div>
+ <div class=inside7><div class="row wrap scope7">${page6 === 1 ? `Terapkan untuk <select aria-label="Cakupan terminal" onchange="state.scope7=+this.value;update6('')"><option value="-1">Semua proyek</option>${projectOptions(p)}</select>${p >= 0 ? `<button onclick="delete cfg.overrides[${p}];update6('Mengikuti bawaan')">Ikuti bawaan</button>` : ""}` : page6 === 0 ? "Preferensi untuk <b>" + esc(cfg.name) + "</b>" : ""}<span role=status id=saved6 class=push></span></div>
+ <div id=section6></div><p class=hint6>${[2, 3].includes(page6) ? "Simulasi lokal. Peran dan izin belum membatasi akses nyata." : "Pengaturan tersimpan di browser ini."}</p></div>`;
+      let area = document.getElementById("section6");
+      if (!page6) {
+        area.innerHTML =
+          block7(
+            "Profil dan workspace",
+            line7(
+              "Profil saya",
+              esc(me.name) + " · " + roles6[me.role],
+              '<button class=outline6 onclick="member6(0)">Edit profil</button>',
+            ) +
+              line7(
+                "Nama workspace",
+                "Ditampilkan di bagian atas sidebar.",
+                `<button class=outline6 onclick="renameOrg6()"><span class=cut>${esc(cfg.name)}</span>${ico("chev")}</button>`,
+              ),
+          ) +
+          block7(
+            "Organisasi proyek",
+            line7(
+              "Urutan proyek",
+              "Atur urutan proyek di sidebar.",
+              `<select aria-label="Urutan proyek" onchange="cfg.order=+this.value;update6()">${options(["Urutan awal", "Aktivitas terbaru", "Nama A–Z"], cfg.order || 0)}</select>`,
+            ) +
+              line7(
+                "Tampilan tugas",
+                "Perubahan juga berlaku di menu Tugas.",
+                `<select aria-label="Tampilan tugas" onchange="state.board=board=!!+this.value;update6()">${options(["Daftar", "Kanban"], +board)}</select>`,
+              ) +
+              line7(
+                "Sidebar ringkas",
+                "Perkecil jarak antarproyek dan sesi.",
+                switch6("dense", "Sidebar ringkas"),
+              ),
+          );
+      } else if (page6 === 4) {
+        area.innerHTML = block7(
+          "Antarmuka",
+          line7(
+            "Warna aksen",
+            "Digunakan untuk tautan, fokus dan sakelar.",
+            `<div class=row>${colors7.map((v, i) => `<button class=swatch7 aria-label="${["Biru", "Ungu", "Hijau", "Grafit"][i]}" style="background:${v}" onclick="cfg.color=${i};update6()">${(cfg.color || 0) === i ? ico("check") : ""}</button>`).join("")}</div>`,
+          ) +
+            line7(
+              "Kurangi gerakan",
+              "Nonaktifkan animasi buka dan tutup sidebar.",
+              switch6("reduce", "Kurangi gerakan"),
+            ),
+        );
+      } else if (page6 === 5) {
+        area.innerHTML =
+          block7(
+            "Navigasi",
+            line7("Cari", "Fokus ke pencarian di sidebar.", "<kbd>/</kbd>") +
+              line7("Kembali", "Tutup dialog atau keluar dari pengaturan.", "<kbd>Esc</kbd>"),
+          ) +
+          block7(
+            "Terminal",
+            line7(
+              "Riwayat perintah",
+              "Telusuri perintah sebelumnya dan berikutnya.",
+              "<kbd>↑ ↓</kbd>",
+            ) + line7("Jalankan", "Kirim perintah simulasi.", "<kbd>Enter</kbd>"),
+          );
+      } else if (page6 === 6) {
+        area.innerHTML =
+          block7(
+            "Proyek diarsipkan",
+            projects
+              .map((a, i) =>
+                a[5] && !a[6]
+                  ? line7(
+                      esc(a[0]),
+                      rows(i).length + " tugas",
+                      `<button class=outline6 onclick="archiveProject(${i})">Pulihkan</button>`,
+                    )
+                  : "",
+              )
+              .join("") || "<div class=line6>Belum ada proyek diarsipkan.</div>",
+          ) +
+          block7(
+            "Sesi ditutup",
+            line7(
+              "Riwayat sesi",
+              state.list.filter((s) => s.end).length + " sesi tersimpan",
+              '<button class=outline6 onclick="historyView()">Lihat riwayat</button>',
+            ),
+          );
+      } else if (page6 === 1) {
+        area.innerHTML =
+          block7(
+            "Sesi terminal",
+            line7(
+              "Ukuran teks",
+              "Berlaku untuk perintah dan output.",
+              `<select aria-label="Ukuran teks" onchange="terminal7('size',+this.value)">${[12, 13, 14, 15, 16, 18, 20].map((x) => `<option value="${x}" ${x === c.size ? "selected" : ""}>${x} px</option>`).join("")}</select>`,
+            ) +
+              line7(
+                "Tampilkan branch Git",
+                "Tampilkan nama branch pada prompt berikutnya.",
+                `<button role=switch aria-label="Tampilkan branch Git" aria-checked="${c.branch}" class=toggle6 onclick="terminal7('branch',${!c.branch})"><i></i></button>`,
+              ) +
+              line7(
+                "Awalan nama sesi",
+                "Digunakan saat membuat sesi manual.",
+                `<button class=outline6 onclick="prefix6()"><span class=cut>${esc(c.prefix)}</span>${ico("chev")}</button>`,
+              ),
+          ) +
+          block7(
+            "Pratinjau",
+            `<div class=sample6 style="font-size:${c.size}px"><span>${p < 0 ? "~/Projects/orbit" : pathFor(p)}</span> ${c.branch ? "<em>git:(" + esc(projects[p]?.[2] || "main") + ")</em>" : ""}<br>❯ <i></i></div>`,
+          );
+      } else if (page6 === 2) {
+        area.innerHTML = `<div class="row wrap"><h2>Anggota tim</h2><button class="primary push" onclick="member6()">+ Anggota</button></div><p>Anggota aktif muncul sebagai pilihan PIC tugas.</p>
+ ${people.map((m, i) => `<div class="line6 member6"><span class=face6>${initials6(m.name)}</span><div><b>${esc(m.name)}${i ? "" : " · Anda"}</b><small>${roles6[m.role]}</small></div><span class="push ${m.live ? "green6" : "quiet"}">${m.live ? "Aktif" : "Nonaktif"}</span><button class=outline6 onclick="member6(${i})">Edit</button></div>`).join("")}`;
+      } else {
+        area.innerHTML = `<h2>Akses proyek</h2><p>Owner dapat mengedit semua proyek. Viewer hanya dapat melihat proyek yang dipilih. Developer dapat diberi akses lihat atau edit.</p>
+ <div class=grid6><table><thead><tr><th>Proyek</th>${people.map((m) => `<th>${esc(m.name)}<small>${roles6[m.role]}</small></th>`).join("")}</tr></thead><tbody>
+ ${projects.map((a, p) => (visibleProject(p) ? `<tr><td><div class=row>${mark(p)}${esc(a[0])}</div></td>${people.map((m, i) => `<td>${!m.live ? "Nonaktif" : m.role === 0 ? "Edit · Owner" : `<select aria-label="${attr(a[0] + " · " + m.name)}" onchange="cfg.people[${i}].access[${p}]=+this.value;save();saved6.textContent=document.body.dataset.nosave?'Gagal menyimpan':'Akses tersimpan'">${options(rights.slice(0, m.role === 2 ? 2 : 3), m.access[p] || 0)}</select>`}</td>`).join("")}</tr>` : "")).join("")}</tbody></table></div>${projects.some((_, p) => visibleProject(p)) ? "" : "<p>Belum ada proyek aktif.</p>"}`;
+      }
+    }
+    function switch6(key, title) {
+      return `<button role=switch aria-label="${title}" aria-checked="${cfg[key]}" class=toggle6 onclick="cfg.${key}=!cfg.${key};update6()"><i></i></button>`;
+    }
+    function renameOrg6() {
+      show("Nama workspace", "", cfg.name, "Simpan", (s) => {
+        cfg.name = s;
+        update6();
+      });
+      nameField.maxLength = 32;
+    }
+    function prefix6() {
+      show("Awalan nama sesi", "", effective7(state.scope7).prefix, "Simpan", (s) =>
+        terminal7("prefix", s),
+      );
+      nameField.maxLength = 24;
+    }
+    function member6(i = -1) {
+      let old = cfg.people[i],
+        m = old || { name: "", role: 1, live: true, access: [] };
+      function commit() {
+        let name = person6.value.trim(),
+          role = +role6.value,
+          live = i === 0 || enabled6.checked;
+        if (old) {
+          state.tasks.forEach((t) => {
+            if (t.person === old.name) t.person = name;
+          });
+          Object.values(state.biz).forEach((b) => {
+            if (b.lead === old.name) b.lead = name;
+          });
+        }
+        if (role === 2) m.access = m.access.map((x) => Math.min(x, 1));
+        Object.assign(m, { name, role, live });
+        if (!old) cfg.people.push(m);
+        update6();
+      }
+      commit.validate = () => {
+        let val = person6.value.trim().toLowerCase();
+        if (!val || cfg.people.some((a, j) => j !== i && a.name.toLowerCase() === val)) {
+          error6.textContent = "Masukkan nama unik untuk PIC.";
+          return false;
+        }
+        if (
+          +role6.value === 2 &&
+          m.access.includes(2) &&
+          !confirm("Turunkan hak edit menjadi lihat untuk anggota ini?")
+        )
+          return false;
+        return true;
+      };
+      show(
+        old ? "Edit anggota" : "Tambah anggota",
+        `<label>Nama<input id=person6 required maxlength=40 value="${attr(m.name)}"></label><label>Peran<select class=field id=role6>${options(roles6, m.role)}</select></label>${i === 0 ? "" : '<label class=row><input style="width:16px;margin:0" type=checkbox id=enabled6 ' + (m.live ? "checked" : "") + ">Aktif</label>"}<p class=tiny>Data demo lokal. Tidak ada undangan yang dikirim.</p><div role=alert id=error6 class=danger></div>`,
+        null,
+        "Simpan",
+        commit,
+      );
+      person6.focus();
+    }
+
+    state.journal ??= {};
+    state.biz ??= {};
+    state.owner ??= true;
+    state.detail ??= true;
+    state.sel ??= 0;
+    state.tab ??= 0;
+    projects.forEach((a, p) => {
+      if (!a[6]) info(p);
+    });
+    projects.forEach((a, p) => {
+      if (!a[6]) past(p);
+    });
+    let folded = new Set([3]),
+      index = 0,
+      action,
+      timeout;
+    function save() {
+      try {
+        localStorage.orbitFinal7 = JSON.stringify(state);
+        document.body.removeAttribute("data-nosave");
+      } catch {
+        document.body.dataset.nosave = "1";
+        notice.textContent = "Penyimpanan tidak tersedia";
+      }
+    }
+    function current() {
+      return state.list.find((s) => s.id === state.id && !s.end);
+    }
+    actions.addEventListener(
+      "click",
+      (e) => {
+        if (e.target.closest("button")) actions.hidePopover();
+      },
+      true,
+    );
+    function syncSide() {
+      const closed = side.classList.contains("closed");
+      collapse.title = closed ? "Buka sidebar" : "Lipat sidebar";
+      collapse.setAttribute("aria-expanded", String(!closed));
+    }
+    new MutationObserver(syncSide).observe(side, { attributes: true, attributeFilter: ["class"] });
+    syncSide();
+    function toggle() {
+      side.classList.toggle("closed");
+    }
+    if (mobile()) toggle();
+    findProject.oninput = drawProjects;
+    function sidebar() {
+      let query = q.value.toLowerCase().trim();
+      let order = projects.map((_, i) => i).filter(visibleProject);
+      if (cfg.order === 1) order.sort((a, b) => state.notes[b][5] - state.notes[a][5]);
+      if (cfg.order === 2) order.sort((a, b) => projects[a][0].localeCompare(projects[b][0]));
+      tree.innerHTML =
+        order
+          .map((p) => {
+            let name = projects[p][0];
+            if (!visibleProject(p)) return "";
+            name = esc(name);
+            let a = state.list.filter(
+              (s) => !s.end && s.p === p && (name + " " + s.name).toLowerCase().includes(query),
+            );
+            if (query && !a.length && !projects[p][0].toLowerCase().includes(query)) return "";
+            return (
+              '<div class="project row ' +
+              (state.page === "projects" && state.detail && state.sel === p ? "here" : "") +
+              '"><button aria-expanded="' +
+              (!folded.has(p) || !!query) +
+              '" title="Daftar sesi" onclick="fold(' +
+              p +
+              ')">' +
+              ico("chev") +
+              '</button><button onclick="choose(' +
+              p +
+              ')">' +
+              mark(p) +
+              "<span class=cut>" +
+              name +
+              '</span></button><button title="Sesi baru" onclick="add(' +
+              p +
+              ')">' +
+              ico("plus") +
+              "</button></div>" +
+              (!query && folded.has(p)
+                ? ""
+                : "<div class=sessions>" +
+                  a
+                    .map(
+                      (s) =>
+                        '<button class="session ' +
+                        (s.id === state.id && state.page === "workspace" ? "active" : "") +
+                        '" onclick="pick(' +
+                        s.id +
+                        ')">' +
+                        ico("terminal") +
+                        "<span class=cut>" +
+                        esc(s.name) +
+                        '</span><span title="Sesi terbuka" class="dot live"></span></button>',
+                    )
+                    .join("") +
+                  "</div>")
+            );
+          })
+          .join("") || "<p>Tidak ada hasil.</p>";
+      count.textContent = state.list.filter((s) => s.end).length;
+    }
+    function fold(p) {
+      folded.has(p) ? folded.delete(p) : folded.add(p);
+      sidebar();
+    }
+    q.oninput = sidebar;
+    function pick(id) {
+      state.owner = false;
+      state.page = "workspace";
+      let s = state.list.find((t) => t.id === id);
+      state.id = id;
+      state.p = s.p;
+      state.sel = s.p;
+      touch(s.p, id);
+      q.value = "";
+      folded.delete(s.p);
+      if (mobile()) side.classList.add("closed");
+      render();
+    }
+    function render() {
+      actions.hidePopover();
+      document.body.classList.toggle("owner", state.owner);
+      own3.classList.toggle("yes", state.owner);
+      dev3.classList.toggle("yes", !state.owner);
+      q.setAttribute("aria-label", state.owner ? "Cari proyek" : "Cari sesi atau proyek");
+      q.placeholder = state.owner ? "Cari proyek" : "Cari sesi atau proyek";
+
+      if (!visibleProject(state.p)) {
+        state.p = projects.findIndex((_, i) => visibleProject(i));
+        state.id = state.list.find((t) => t.p === state.p && !t.end)?.id || 0;
+      }
+      if (state.p < 0 && state.page === "workspace") state.page = "projects";
+      save();
+      sidebar();
+      initUI6();
+      settings6.hidden = state.page !== "settings";
+      conf6.classList.toggle("active", !settings6.hidden);
+      if (!settings6.hidden) {
+        portfolio.hidden = taskArea.hidden = $("main").hidden = true;
+        manager.hidden = false;
+        [taskBtn, prBtn, wsBtn].forEach((b) => b.classList.remove("active"));
+        draw6();
+        return;
+      }
+      if (state.page === "projects" && state.detail && !visibleProject(state.sel)) {
+        state.detail = false;
+      }
+      let managing = state.page !== "workspace",
+        tasksView = state.page === "tasks";
+      taskBtn.classList.toggle("active", tasksView);
+      portfolio.hidden = tasksView;
+      taskArea.hidden = !tasksView;
+      manager.hidden = !managing;
+      $("main").hidden = managing;
+      prBtn.classList.toggle("active", managing && !tasksView);
+      wsBtn.classList.toggle("active", !managing);
+      if (managing) {
+        if (tasksView) drawTasks();
+        else drawProjects();
+        return;
+      }
+      let p = state.p,
+        s = current();
+      sessionLabel.textContent = projects[p][0] + " · " + (s?.name || "Tanpa sesi");
+      document.querySelectorAll(".needs").forEach((b) => (b.disabled = !s));
+      branch.textContent = projects[p][2];
+      tabs.innerHTML =
+        state.list
+          .filter((t) => t.p === p && !t.end)
+          .map(
+            (t) =>
+              '<div class="row ' +
+              (t === s ? "selected" : "") +
+              '"><button onclick="pick(' +
+              t.id +
+              ')">' +
+              ico("terminal") +
+              "<span class=cut>" +
+              esc(t.name) +
+              '</span></button><button class=x title="Tutup sesi" onclick="closeSession(' +
+              t.id +
+              ')">' +
+              ico("close") +
+              "</button></div>",
+          )
+          .join("") +
+        '<button title="Sesi baru" onclick="add(' +
+        p +
+        ')">' +
+        ico("plus") +
+        "</button>";
+      output.innerHTML = s
+        ? s.out
+        : '<button onclick="add(' + p + ')">+ Buat sesi terminal</button>';
+      let linked = s && state.tasks.find((t) => t.history.includes(s.id) && t.p === p);
+      contextStrip.hidden = !linked && !s?.memo;
+      contextStrip.innerHTML = linked
+        ? '<div class="row wrap"><b>' +
+          esc(linked.title) +
+          '</b><button class="push purple" onclick="taskForm(' +
+          p +
+          "," +
+          linked.id +
+          ')">' +
+          stages[linked.status] +
+          " · Edit</button></div><div class=dim>" +
+          esc(linked.desc) +
+          "</div>"
+        : "";
+      if (s?.memo)
+        contextStrip.innerHTML +=
+          "<div class=sessionMemo7>" +
+          ico("document") +
+          "<span>" +
+          esc(s.memo) +
+          '</span><button class="push purple" onclick="memo7()">Edit</button></div>';
+      entry.hidden = !s;
+      rename.disabled = !s;
+      path.innerHTML = prompt(p);
+      cmd.value = s?.draft || "";
+      index = s?.h.length || 0;
+      term.scrollTop = term.scrollHeight;
+      if (s && !mobile()) cmd.focus({ preventScroll: true });
+      tabs.querySelector(".selected")?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    }
+    function show(title, html, field, submit, callback) {
+      nameField.maxLength = 55;
+      modal.classList.remove("journal");
+      heading.textContent = title;
+      details.innerHTML = html;
+      nameField.disabled = nameField.hidden = field === null;
+      nameField.style.display = field === null ? "none" : "block";
+      nameField.value = field || "";
+      ok.textContent = submit;
+      cancel.style.display = callback ? "" : "none";
+      action = callback;
+      modal.showModal();
+      if (field !== null) nameField.select();
+    }
+    form.onsubmit = (e) => {
+      e.preventDefault();
+      if (action?.validate && !action.validate()) return;
+      if (!nameField.disabled && !nameField.value.trim()) return;
+      modal.close();
+      action?.(nameField.value.trim());
+    };
+    function add(p) {
+      show(
+        "Sesi baru",
+        "<p>" + pathFor(p) + "</p>",
+        effective7(p).prefix + " " + (state.list.filter((t) => t.p === p).length + 1),
+        "Buat sesi",
+        (name) => {
+          let id = Date.now();
+          touch(p, id);
+          state.list.push(session(id, p, name));
+          pick(id);
+        },
+      );
+    }
+    function renameSession() {
+      let s = current();
+      if (s)
+        show("Ganti nama sesi", "", s.name, "Simpan", (name) => {
+          s.name = name;
+          render();
+        });
+    }
+    function closeSession(id) {
+      let s = state.list.find((t) => t.id === id);
+      show(
+        "Tutup " + s.name + "?",
+        "<p>Output tetap bisa dibaca di Riwayat sesi.</p>",
+        null,
+        "Tutup sesi",
+        () => {
+          s.end = Date.now();
+          if (id === state.id) state.id = state.list.find((t) => t.p === s.p && !t.end)?.id || 0;
+          render();
+        },
+      );
+    }
+    function historyView() {
+      let a = state.list.filter((t) => t.end).sort((a, b) => b.end - a.end);
+      show(
+        "Riwayat sesi",
+        a.length
+          ? a
+              .map(
+                (t) =>
+                  '<details style="margin:16px 0"><summary style="cursor:pointer">' +
+                  esc(projects[t.p][0]) +
+                  " · " +
+                  esc(t.name) +
+                  "</summary><p>" +
+                  esc(t.memo || "") +
+                  '</p><pre style="white-space:pre-wrap;overflow-wrap:anywhere">' +
+                  (t.out || "Tanpa output") +
+                  "</pre></details>",
+              )
+              .join("")
+          : "<p>Belum ada sesi yang ditutup.</p>",
+        null,
+        "Kembali",
+      );
+    }
+    function guide() {
+      show(
+        "Terminal simulasi",
+        "<p>" +
+          answer(0, "help") +
+          "</p><p>Gunakan ↑ dan ↓ untuk riwayat perintah. Tekan / di luar input untuk mencari sesi.</p><p>Data contoh tersimpan di browser. Tidak ada akses ke shell atau file lokal. Hindari memasukkan data sensitif.</p>",
+        null,
+        "Mengerti",
+      );
+    }
+    async function copyOutput() {
+      try {
+        await navigator.clipboard.writeText(output.innerText);
+        notice.textContent = "Disalin";
+      } catch {
+        notice.textContent = "Salin manual";
+      }
+      clearTimeout(timeout);
+      timeout = setTimeout(() => (notice.textContent = ""), 2200);
+    }
+    function run(c) {
+      let s = current();
+      if (!s) return;
+      s.draft = "";
+      cmd.value = "";
+      if (!c) return;
+      if (c === "exit") return closeSession(s.id);
+      touch(s.p, s.id);
+      s.h.push(c);
+      s.out = c === "clear" ? "" : s.out + line(s.p, c) + answer(s.p, c) + "\n\n";
+      render();
+    }
+    cmd.oninput = () => {
+      current().draft = cmd.value;
+    };
+    cmd.onkeydown = (e) => {
+      let h = current().h;
+      if (e.key === "Enter") run(cmd.value.trim());
+      if (["ArrowUp", "ArrowDown"].includes(e.key)) {
+        e.preventDefault();
+        index = Math.max(0, Math.min(h.length, index + (e.key === "ArrowUp" ? -1 : 1)));
+        cmd.value = h[index] || "";
+      }
+    };
+    term.onclick = () => {
+      if (!getSelection().toString()) cmd.focus();
+    };
+    document.onkeydown = (e) => {
+      if (drawer5.open || modal.open || actions.matches(":popover-open")) return;
+      if (e.key === "/" && !e.ctrlKey && !e.metaKey && !e.target.matches("input,textarea,select")) {
+        e.preventDefault();
+        side.classList.remove("closed");
+        (state.page === "settings" ? look7 : q).focus();
+      }
+      if (e.key === "Escape" && state.page === "settings") {
+        if (look7.value) {
+          look7.value = "";
+          nav7();
+        } else back7();
+        return;
+      }
+      if (e.key === "Escape") {
+        q.value = "";
+        sidebar();
+        if (mobile()) side.classList.add("closed");
+        if (!manager.hidden) return;
+        cmd.focus();
+      }
+    };
+    render();
+  </script>
+</html>
