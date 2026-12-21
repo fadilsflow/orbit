@@ -4,7 +4,9 @@
   "private": true,
   "type": "module",
   "exports": {
-    "./health": "./src/health.ts"
+    "./health": "./src/health.ts",
+    "./ade": "./src/ade.ts",
+    "./terminals": "./src/terminals.ts"
   },
   "dependencies": {
     "@orbit/contracts": "workspace:*",

@@ -13,7 +13,11 @@
     "@effect/platform-node": "catalog:",
     "@orbit/contracts": "workspace:*",
     "@orbit/shared": "workspace:*",
-    "effect": "catalog:"
+    "@xterm/addon-serialize": "catalog:",
+    "@xterm/addon-unicode11": "catalog:",
+    "@xterm/headless": "catalog:",
+    "effect": "catalog:",
+    "node-pty": "catalog:"
   },
   "devDependencies": {
     "@effect/vitest": "catalog:",

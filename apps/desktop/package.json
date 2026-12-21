@@ -6,7 +6,7 @@
   "main": "src/main.ts",
   "scripts": {
     "dev": "electron src/main.ts",
-    "build": "node --check src/main.ts"
+    "build": "node --check src/main.ts && node --check src/preload.cjs"
   },
   "dependencies": {
     "electron": "catalog:"

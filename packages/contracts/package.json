@@ -5,7 +5,10 @@
   "type": "module",
   "exports": {
     "./domain": "./src/domain.ts",
-    "./permissions": "./src/permissions.ts"
+    "./permissions": "./src/permissions.ts",
+    "./ade": "./src/ade.ts",
+    "./layout": "./src/layout.ts",
+    "./shortcuts": "./src/shortcuts.ts"
   },
   "dependencies": {
     "effect": "catalog:"
