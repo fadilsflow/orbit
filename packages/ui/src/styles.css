@@ -1,16 +1,17 @@
 @import "tailwindcss";
+@source "./button.tsx";
 
 @theme {
-  --color-canvas: #0a0a0c;
-  --color-surface: #121216;
-  --color-surface-elevated: #1a1a20;
-  --color-border: #26262e;
-  --color-foreground: #f4f4f6;
-  --color-muted: #9898a6;
-  --color-accent: #e5e5ea;
-  --color-success: #22c55e;
-  --color-warning: #f59e0b;
-  --color-danger: #ef4444;
+  --color-canvas: #1f1f1f;
+  --color-surface: #181818;
+  --color-surface-elevated: #2a2d2e;
+  --color-border: #2b2b2b;
+  --color-foreground: #cccccc;
+  --color-muted: #9d9d9d;
+  --color-accent: #0078d4;
+  --color-success: #23d18b;
+  --color-warning: #cca700;
+  --color-danger: #f14c4c;
   --font-sans: "Inter", ui-sans-serif, system-ui, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
 }
