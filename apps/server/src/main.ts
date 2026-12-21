@@ -1,53 +1,56 @@
-import * as NodeHttp from "node:http";
-import * as NodeOs from "node:os";
-import * as NodePath from "node:path";
-import type { HealthResponse } from "@orbit/contracts/domain";
+import { mkdirSync, realpathSync } from "node:fs";
+import { createServer } from "node:http";
+import { homedir } from "node:os";
+import { join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { NodeHttpServer, NodeRuntime } from "@effect/platform-node";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import { HttpRouter } from "effect/http";
 import { parsePort } from "@orbit/shared/env";
-
+import { makeRoutes } from "./http.ts";
 import { openLocalStore } from "./storage.ts";
+import { createTerminalManager } from "./terminals.ts";
+import { createWorkspace } from "./workspace.ts";
 
-const host = process.env.ORBIT_SERVER_HOST ?? "127.0.0.1";
+const host = "127.0.0.1";
 const port = parsePort(process.env.ORBIT_SERVER_PORT, 4170);
-const dataDir = process.env.ORBIT_HOME ?? NodePath.join(NodeOs.homedir(), ".orbit");
-const dbPath = NodePath.join(dataDir, "local.sqlite");
+const webPort = parsePort(process.env.ORBIT_WEB_PORT, 5173);
+const configuredDir = resolve(process.env.ORBIT_HOME ?? join(homedir(), ".orbit"));
+const webDir = fileURLToPath(new URL("../../web/dist", import.meta.url));
 
-const store = openLocalStore(dbPath);
-
-const server = NodeHttp.createServer((req, res) => {
-  const url = new URL(req.url ?? "/", `http://${host}:${port}`);
-
-  if (req.method === "GET" && url.pathname === "/api/health") {
-    const payload: HealthResponse = {
-      service: "orbit-server",
-      status: "ok",
-      version: "0.1.0",
-      timestamp: new Date().toISOString(),
-    };
-    res.writeHead(200, { "content-type": "application/json" });
-    res.end(JSON.stringify(payload));
-    return;
-  }
-
-  if (req.method === "GET" && url.pathname === "/api/projects") {
-    res.writeHead(200, { "content-type": "application/json" });
-    res.end(JSON.stringify({ projects: store.listProjects() }));
-    return;
-  }
-
-  res.writeHead(404, { "content-type": "application/json" });
-  res.end(JSON.stringify({ error: "Not found" }));
-});
-
-const shutdown = () => {
-  server.close(() => {
-    store.close();
-    process.exit(0);
+const program = Effect.gen(function* () {
+  const dataDir = yield* Effect.sync(() => {
+    mkdirSync(configuredDir, { recursive: true, mode: 0o700 });
+    return realpathSync(configuredDir);
   });
-};
+  const store = yield* Effect.acquireRelease(
+    Effect.sync(() => openLocalStore(join(dataDir, "local.sqlite"))),
+    (store) => Effect.sync(store.close),
+  );
+  yield* Effect.sync(store.finishInterrupted);
+  const terminals = yield* Effect.acquireRelease(
+    Effect.sync(() => createTerminalManager(store, port)),
+    (manager) => Effect.promise(manager.close),
+  );
+  const routes = makeRoutes(
+    createWorkspace(store, terminals, dataDir),
+    terminals,
+    new Set([String(port), String(webPort)]),
+    webDir,
+  );
+  const platform = NodeHttpServer.layer(
+    () => createServer({ requestTimeout: 15000, headersTimeout: 6000 }),
+    {
+      host,
+      port,
+      gracefulShutdownTimeout: "500 millis",
+      websocket: { maxPayload: 96 * 1024, highWaterMark: 96 * 1024 },
+    },
+  );
+  yield* Layer.launch(
+    HttpRouter.serve(routes, { disableLogger: true }).pipe(Layer.provide(platform)),
+  );
+}).pipe(Effect.scoped);
 
-process.on("SIGINT", shutdown);
-process.on("SIGTERM", shutdown);
-
-server.listen(port, host, () => {
-  process.stdout.write(`orbit-server listening on http://${host}:${port} (db: ${dbPath})\n`);
-});
+NodeRuntime.runMain(program);
