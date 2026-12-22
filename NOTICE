@@ -37,3 +37,8 @@ rendering approach in Orca (Copyright © 2026 Lovecast Inc.).
 
 Agent activity follows Orca's Antigravity hook lifecycle, Codex rollout turn
 boundaries, and OSC 7501 program-status handling (Copyright © 2026 Lovecast Inc.).
+
+The native ADE uses Rune, its component kit, and its OpenCode provider
+icon catalog, from https://github.com/anomalyco/rune at
+bbd2d2432eeae3c1081cb51c5b8acb3039dd6b9c.
+Copyright (c) 2026 Anomaly. Distributed under the MIT License.

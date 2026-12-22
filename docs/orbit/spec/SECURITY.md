@@ -4,7 +4,8 @@
 
 - Orbit ships with **no third-party Clerk / T3 Connect relay dependency**.
 - **Central API (`apps/api`):** web uses secure `HttpOnly` / `SameSite` cookies; desktop uses system browser + PKCE/state + single-use code exchange and revocation. OS-backed secure storage only on desktop (disable insecure Linux fallback). Email verification/recovery, device registration/revocation; MFA proposed P1.
-- **Local ADE (`apps/server`):** binds strictly to loopback (`127.0.0.1`) by default; no unauthenticated LAN/public exposure.
+- **Native local ADE (`apps/ade`).** Runs the UI and local workspace services in the same process. The native ADE uses no HTTP or WebSocket listener. SQLite and provider hook files use user-private filesystem permissions. Project and worktree operations revalidate their registered scope before touching the checkout.
+- **Legacy local ADE (`apps/server`).** Binds strictly to `127.0.0.1` by default. Both local runtimes coordinate exclusive ownership of the same workspace database.
 
 ## Authorization & RBAC (fail closed)
 

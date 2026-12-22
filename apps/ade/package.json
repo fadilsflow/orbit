@@ -1,0 +1,9 @@
+{
+  "name": "@orbit/ade",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "dev": "cargo run --locked -p orbit-ade",
+    "build": "cargo build --locked -p orbit-ade"
+  }
+}

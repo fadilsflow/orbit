@@ -1,0 +1,738 @@
+mod avatar;
+mod chrome;
+mod design;
+mod dialogs;
+mod panels;
+mod terminal;
+
+use std::{
+    collections::HashMap,
+    path::PathBuf,
+    sync::mpsc::{self, Sender},
+    time::{Duration, Instant},
+};
+
+use anyhow::Result;
+use rune::{
+    App, AppHandle, AppSpec, Color, Cx, El, Key, KeyEvent, TextEdit, Tx, col, el, row, text,
+};
+use rune_kit::{Button, ButtonVariant, Kit};
+
+use crate::{
+    domain::{PRESETS, Preferences},
+    git,
+    layout::{Direction, Layout},
+    terminal::Frame,
+    workspace::{Data, Launch, Scope, Update, Workspace},
+};
+
+use design::Palette;
+use dialogs::{Dialog, Form};
+use terminal::Painted;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum View {
+    #[default]
+    Terminal,
+    Tasks,
+    Settings,
+    Control,
+}
+
+type Operation = Box<dyn FnOnce(&mut Workspace) -> Result<Update> + Send>;
+
+enum Request {
+    Run(Operation),
+    Quit(rune::QuitCleanup),
+}
+
+#[derive(Default)]
+struct State {
+    service: Option<Sender<Request>>,
+    handle: Option<AppHandle<State>>,
+    avatars: HashMap<String, avatar::Avatar>,
+    avatar_cache: Option<rune::ImageCache>,
+    split_extent: HashMap<String, f32>,
+
+    data: Data,
+    scope: Option<Scope>,
+    layout: Layout,
+    frames: HashMap<String, Frame>,
+    painted: std::cell::RefCell<HashMap<String, Painted>>,
+    agents: HashMap<String, (String, Option<String>)>,
+    git: Option<git::Status>,
+    diff: Option<(String, String)>,
+    diff_model: rune_kit::diff::DiffState,
+    detail: Option<(String, crate::domain::TaskDetail)>,
+    view: View,
+    previous_view: View,
+    sidebar_filter: TextEdit,
+    task_search: TextEdit,
+    task_filter: String,
+    task_priority: String,
+    task_board: bool,
+    current_task: Option<String>,
+    history: bool,
+    show_archived: bool,
+    dialog: Option<Dialog>,
+    maximized: Option<String>,
+    previous_tab: Option<String>,
+    workspace_history: Vec<Scope>,
+    workspace_index: usize,
+    notice: Option<String>,
+    dimensions: HashMap<String, (u16, u16)>,
+    selection: Option<terminal::Selection>,
+    resize_origin: Option<(String, f32)>,
+    page_zoom: f32,
+    tab_zoom: HashMap<String, f32>,
+    pane_zoom: HashMap<String, f32>,
+    ready: bool,
+    settings_section: String,
+    expanded_task: bool,
+    show_task_notes: bool,
+    show_task_activity: bool,
+}
+
+impl State {
+    fn apply(&mut self, update: Update, automatic: bool, tx: &mut Tx) {
+        if let Some(data) = update.data {
+            let old = self.data.preferences.theme.clone();
+            self.data = data;
+            self.ready = true;
+            avatar::refresh(self);
+            if old != self.data.preferences.theme {
+                tx.set_color_scheme(color_scheme(&self.data.preferences.theme));
+            }
+        }
+        if update.reset_scope {
+            self.scope = None;
+            self.layout = Layout::default();
+            self.git = None;
+            self.diff = None;
+        }
+        if update.cleared_history {
+            self.frames.retain(|id, _| {
+                self.data
+                    .sessions
+                    .iter()
+                    .any(|s| s.id == *id && s.status == "running")
+            });
+        }
+        if let Some((scope, layout)) = update.workspace
+            && (!automatic || self.scope.as_ref() == Some(&scope))
+        {
+            if self.scope.as_ref() != Some(&scope) {
+                if !automatic && self.workspace_history.get(self.workspace_index) != Some(&scope) {
+                    self.workspace_history.truncate(self.workspace_index + 1);
+                    self.workspace_history.push(scope.clone());
+                    self.workspace_index = self.workspace_history.len() - 1;
+                }
+                self.git = None;
+                self.diff = None;
+                self.maximized = None;
+                self.scope = Some(scope.clone());
+                self.request(move |core| core.git(scope));
+            }
+            self.layout = layout;
+            if self.maximized.as_ref().is_some_and(|id| {
+                !self
+                    .layout
+                    .root
+                    .as_ref()
+                    .is_some_and(|root| root.ids().any(|item| item == id))
+            }) {
+                self.maximized = None;
+            }
+        }
+        if let Some((scope, git)) = update.git
+            && self.scope.as_ref() == Some(&scope)
+        {
+            self.git = Some(git);
+        }
+        if !update.exits.is_empty() {
+            self.layout
+                .retain(|id| !update.exits.iter().any(|closed| closed == id));
+            if self
+                .maximized
+                .as_ref()
+                .is_some_and(|id| update.exits.contains(id))
+            {
+                self.maximized = None;
+            }
+        }
+        for (id, frame) in update.frames {
+            self.frames.insert(id, frame);
+        }
+        self.frames
+            .retain(|id, _| self.data.sessions.iter().any(|session| &session.id == id));
+        self.painted
+            .get_mut()
+            .retain(|id, _| self.frames.contains_key(id));
+        if let Some(agents) = update.agents {
+            self.agents = agents;
+        }
+        if let Some(task) = update.selected_task {
+            self.current_task = Some(task);
+        }
+        if let Some(detail) = update.detail {
+            if self.view == View::Tasks && self.current_task.is_none() {
+                self.current_task = Some(detail.0.clone());
+            }
+            self.detail = Some(detail);
+        }
+        if let Some(diff) = update.diff {
+            self.diff_model.set_files(rune_kit::diff::parse(&diff.1));
+            self.diff = Some(diff);
+        }
+        if let Some(message) = update.message {
+            self.notice = Some(message);
+        }
+        if let Some(id) = update.focus
+            && self.view == View::Terminal
+        {
+            tx.focus(format!("terminal-{id}"), false);
+        }
+    }
+
+    fn request(
+        &mut self,
+        operation: impl FnOnce(&mut Workspace) -> Result<Update> + Send + 'static,
+    ) {
+        if self
+            .service
+            .as_ref()
+            .is_none_or(|service| service.send(Request::Run(Box::new(operation))).is_err())
+        {
+            self.notice = Some("The local Orbit workspace is unavailable".into());
+        }
+    }
+
+    fn change(&mut self, operation: impl FnOnce(&mut Workspace) -> Result<()> + Send + 'static) {
+        self.request(move |core| {
+            operation(core)?;
+            Ok(Update {
+                data: Some(core.data()?),
+                ..Update::default()
+            })
+        });
+    }
+
+    fn set_view(&mut self, view: View) {
+        if view == View::Settings && self.view != View::Settings {
+            self.previous_view = self.view;
+        }
+        self.view = view;
+        self.dialog = None;
+    }
+
+    fn select(&mut self, scope: Scope) {
+        self.request(move |core| core.select(scope));
+    }
+
+    fn navigate(&mut self, direction: isize) {
+        let index = self.workspace_index.saturating_add_signed(direction);
+        if index != self.workspace_index
+            && let Some(scope) = self.workspace_history.get(index).cloned()
+        {
+            self.workspace_index = index;
+            self.select(scope);
+        }
+    }
+
+    fn preferences(&mut self, mutate: impl FnOnce(&mut Preferences) + Send + 'static) {
+        self.change(move |core| {
+            let mut preferences = core.store.preferences()?;
+            mutate(&mut preferences);
+            core.store.save_preferences(&preferences)
+        });
+    }
+
+    fn save_layout(&mut self) {
+        if let Some(scope) = self.scope.clone() {
+            let layout = self.layout.clone();
+            self.request(move |core| core.save_layout(scope, layout));
+        }
+    }
+
+    fn launch(&mut self, mut options: Launch) {
+        if let Some(scope) = self.scope.clone() {
+            if options.task.is_none() && options.parent.is_none() {
+                options.parent = self.layout.focus.clone();
+            }
+            self.set_view(View::Terminal);
+            let retry_scope = scope.clone();
+            self.request(move |core| {
+                match core.start(
+                    scope,
+                    Launch {
+                        preset: options.preset.clone(),
+                        custom: options.custom.clone(),
+                        task: options.task.clone(),
+                        prompt: options.prompt.clone(),
+                        parent: options.parent.clone(),
+                        direction: options.direction,
+                        concurrent: options.concurrent,
+                        picker: options.picker,
+                    },
+                ) {
+                    Err(error) if error.to_string().starts_with("Another Agent Session") => {
+                        options.concurrent = true;
+                        Err(dialogs::ConfirmLaunch {
+                            scope: retry_scope,
+                            options,
+                        }
+                        .into())
+                    }
+                    result => result,
+                }
+            });
+        } else {
+            self.dialog = Some(Dialog::new(Form::Project, &[""]));
+        }
+    }
+
+    fn show_session(&mut self, id: String) {
+        self.set_view(View::Terminal);
+        self.request(move |core| core.show_session(&id));
+    }
+
+    fn choose_tab(&mut self, id: &str, tx: &mut Tx) {
+        self.previous_tab = self.layout.tabs.as_ref().map(|tabs| tabs.active_id.clone());
+        self.maximized = None;
+        self.layout.activate(id);
+        self.save_layout();
+        tx.scroll_into_view(format!("tab-{id}"));
+        if let Some(id) = &self.layout.focus {
+            tx.focus(format!("terminal-{id}"), false);
+        }
+    }
+
+    fn shift_tab(&mut self, direction: isize, tx: &mut Tx) {
+        let tabs = self.layout.all_tabs();
+        if let Some(selected) = &self.layout.tabs
+            && !tabs.is_empty()
+        {
+            let index = (selected.active_index as isize + direction).rem_euclid(tabs.len() as isize)
+                as usize;
+            self.choose_tab(&tabs[index].id, tx);
+        }
+    }
+
+    fn shift_pane(&mut self, direction: isize, tx: &mut Tx) {
+        let Some(root) = &self.layout.root else {
+            return;
+        };
+        let ids: Vec<_> = root.ids().map(str::to_owned).collect();
+        let current = ids
+            .iter()
+            .position(|id| Some(id) == self.layout.focus.as_ref())
+            .unwrap_or(0);
+        let id =
+            ids[(current as isize + direction).rem_euclid(ids.len() as isize) as usize].clone();
+        self.layout.focus = Some(id.clone());
+        self.save_layout();
+        tx.focus(format!("terminal-{id}"), false);
+    }
+
+    fn resize(&mut self, id: String, rows: u16, cols: u16) {
+        if self.dimensions.insert(id.clone(), (rows, cols)) != Some((rows, cols)) {
+            self.request(move |core| core.resize(&id, rows, cols));
+        }
+    }
+
+    fn close_pane(&mut self, id: String) {
+        if self
+            .data
+            .sessions
+            .iter()
+            .any(|session| session.id == id && session.status == "running")
+        {
+            self.dialog = Some(Dialog::new(Form::Stop(id), &[]));
+        } else {
+            self.layout.retain(|session| session != id);
+            self.save_layout();
+        }
+    }
+
+    fn focused(&self) -> Option<String> {
+        self.layout.focus.clone()
+    }
+
+    fn refresh_git(&mut self) {
+        if let Some(scope) = self.scope.clone() {
+            self.request(move |core| core.git(scope));
+        }
+    }
+
+    fn error(&mut self, error: anyhow::Error) {
+        if let Some(value) = error.downcast_ref::<dialogs::ConfirmLaunch>() {
+            self.dialog = Some(Dialog::new(Form::Concurrent(value.clone()), &[]));
+        } else {
+            self.ready = true;
+            self.notice = Some(format!("{error:#}"));
+        }
+    }
+}
+
+fn service(root: PathBuf, handle: AppHandle<State>) -> Result<Sender<Request>> {
+    let (send, receive) = mpsc::channel();
+    std::thread::Builder::new()
+        .name("Orbit workspace".into())
+        .spawn(move || {
+            let mut core = match Workspace::open(&root) {
+                Ok(core) => core,
+                Err(error) => {
+                    handle.update(move |state, _| state.error(error));
+                    return;
+                }
+            };
+            let startup = core.startup();
+            handle.update(move |state, tx| match startup {
+                Ok(update) => {
+                    tx.instant();
+                    state.apply(update, false, tx);
+                }
+                Err(error) => state.error(error),
+            });
+            let mut last_tick = Instant::now();
+            loop {
+                let wait = if core.terminals.live.is_empty() {
+                    Duration::from_secs(10)
+                } else {
+                    Duration::from_millis(12).saturating_sub(last_tick.elapsed())
+                };
+                match receive.recv_timeout(wait) {
+                    Ok(Request::Run(operation)) => {
+                        let result = operation(&mut core);
+                        match result {
+                            Ok(update) if is_empty(&update) => {}
+                            Ok(update) => {
+                                handle.update(move |state, tx| state.apply(update, false, tx))
+                            }
+                            Err(error) => handle.update(move |state, _| state.error(error)),
+                        }
+                    }
+                    Ok(Request::Quit(cleanup)) => {
+                        if let Err(error) = core.shutdown() {
+                            eprintln!("Orbit shutdown: {error:#}");
+                        }
+                        cleanup.finish();
+                        return;
+                    }
+                    Err(mpsc::RecvTimeoutError::Disconnected) => {
+                        if let Err(error) = core.shutdown() {
+                            eprintln!("Orbit shutdown: {error:#}");
+                        }
+                        return;
+                    }
+                    Err(mpsc::RecvTimeoutError::Timeout) => {}
+                }
+                if !core.terminals.live.is_empty()
+                    && last_tick.elapsed() >= Duration::from_millis(12)
+                {
+                    last_tick = Instant::now();
+                    match core.tick() {
+                        Ok(update) if is_empty(&update) => {}
+                        Ok(update) => handle.update(move |state, tx| state.apply(update, true, tx)),
+                        Err(error) => {
+                            handle.update(move |state, _| state.error(error));
+                            std::thread::sleep(Duration::from_millis(200));
+                        }
+                    }
+                }
+            }
+        })?;
+    Ok(send)
+}
+
+fn is_empty(update: &Update) -> bool {
+    update.data.is_none()
+        && update.workspace.is_none()
+        && update.git.is_none()
+        && update.frames.is_empty()
+        && update.agents.is_none()
+        && update.detail.is_none()
+        && update.selected_task.is_none()
+        && update.diff.is_none()
+        && update.exits.is_empty()
+        && !update.cleared_history
+        && !update.reset_scope
+        && update.focus.is_none()
+        && update.message.is_none()
+}
+
+fn color_scheme(theme: &str) -> rune::ColorScheme {
+    match theme {
+        "dark" => rune::ColorScheme::Dark,
+        "light" => rune::ColorScheme::Light,
+        _ => rune::ColorScheme::System,
+    }
+}
+
+pub fn run(root: PathBuf) {
+    rune::set_app_id("com.raxza.orbit.ade");
+    let app = App::new(AppSpec::<State> {
+        min_size: Some((620.0, 420.0)),
+        fonts: &[
+            include_bytes!("../../web/src/fonts/JetBrainsMono-Regular.woff2"),
+            include_bytes!("../../web/src/fonts/JetBrainsMono-SemiBold.woff2"),
+        ],
+        ..AppSpec::new("Orbit", (1310.0, 820.0), State::default, view)
+    })
+    .titlebar(rune::Titlebar::new(design::CHROME_HEIGHT))
+    .on_key_capture(shortcut)
+    .on_ime(terminal::ime)
+    .on_quit_cleanup(Duration::from_secs(4), |state, cleanup, _| {
+        if let Some(service) = state.service.take() {
+            if let Err(mpsc::SendError(Request::Quit(cleanup))) =
+                service.send(Request::Quit(cleanup))
+            {
+                cleanup.finish();
+            }
+        } else {
+            cleanup.finish();
+        }
+    })
+    .menu_item(rune::MenuItem::about("About Orbit", |s, _| {
+        s.notice = Some("Orbit ADE · Native Rust and Rune".into());
+    }))
+    .color_scheme(rune::ColorScheme::Dark);
+    let handle = app.handle();
+    app.init(move || {
+        let mut state = State {
+            handle: Some(handle.clone()),
+            ..State::default()
+        };
+        match service(root, handle) {
+            Ok(worker) => state.service = Some(worker),
+            Err(error) => state.error(error),
+        }
+        state
+    })
+    .run();
+}
+
+fn label(value: impl Into<String>, size: f32, weight: f32, color: Color) -> El {
+    text(value.into())
+        .font(rune::TextStyle::new(size, weight))
+        .color(color)
+}
+
+fn button(k: &Kit, name: impl Into<String>, f: impl Fn(&mut State, &mut Tx) + 'static) -> El {
+    Button::new(name)
+        .variant(ButtonVariant::Ghost)
+        .on_press(f)
+        .press_on_return(true)
+        .build(k)
+}
+
+fn primary(k: &Kit, name: impl Into<String>, f: impl Fn(&mut State, &mut Tx) + 'static) -> El {
+    Button::new(name)
+        .variant(ButtonVariant::Submit)
+        .on_press(f)
+        .press_on_return(true)
+        .build(k)
+}
+
+fn scroll(key: &str, body: El) -> El {
+    col()
+        .key(key)
+        .grow(1.0)
+        .min_h(0.0)
+        .w_full()
+        .scroll(rune::ScrollSpec::default())
+        .child(body)
+}
+
+fn view(state: &State, cx: &mut Cx<State>) -> El {
+    let dark = match state.data.preferences.theme.as_str() {
+        "dark" => true,
+        "light" => false,
+        _ => cx.env().system_dark,
+    };
+    let palette = Palette::new(dark);
+    let kit = palette.kit();
+    let compact = cx.window_width() < 980.0;
+    let mut sidebar = !state.data.preferences.sidebar_collapsed;
+    if state.view == View::Settings {
+        sidebar = true;
+    }
+    let inset = cx.chrome_insets();
+    let mut frame = row()
+        .key("workspace-body")
+        .grow(1.0)
+        .min_h(0.0)
+        .w_full()
+        .fill(palette.canvas);
+    if sidebar {
+        frame = frame.child(
+            if compact && state.view != View::Settings {
+                panels::compact_nav(state, &palette, &kit, inset)
+            } else {
+                panels::sidebar(state, &palette, &kit, inset)
+            }
+            .key("sidebar-slot"),
+        );
+    }
+    let mut main = col()
+        .key("main-column")
+        .grow(1.0)
+        .min_w(0.0)
+        .h_full()
+        .fill(palette.canvas)
+        .clip_fade(0.0, 0.0, 0.0, 0.0)
+        .child(chrome::main_header(
+            state, &palette, &kit, inset, sidebar, compact,
+        ));
+    if let Some(notice) = &state.notice {
+        let lower = notice.to_ascii_lowercase();
+        let is_error = lower.contains("error")
+            || lower.contains("unavailable")
+            || lower.contains("failed")
+            || lower.contains("cannot");
+        let banner = if is_error {
+            rune_kit::Callout::warning()
+        } else {
+            rune_kit::Callout::info()
+        };
+        main = main.child(
+            banner
+                .banner()
+                .description(notice)
+                .closable()
+                .on_close(|s: &mut State| s.notice = None)
+                .build(&kit)
+                .key("status-notice")
+                .w_full(),
+        );
+    }
+    main = main.child(
+        match state.view {
+            View::Terminal => terminal::workspace(state, &palette, &kit),
+            View::Tasks => panels::tasks(state, &palette, &kit, compact),
+            View::Settings => panels::settings(state, &palette, &kit),
+            View::Control => panels::control(state, &palette, &kit),
+        }
+        .key("active-surface"),
+    );
+    let mut root = col()
+        .key("orbit-window")
+        .w_full()
+        .h_full()
+        .pt(inset.top)
+        .fill(palette.surface)
+        .child(frame.child(main));
+    if let Some(dialog) = &state.dialog {
+        root = root.child(dialogs::render(state, dialog, &palette, &kit).key("dialog-overlay"));
+    }
+    root
+}
+
+fn shortcut(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
+    if event.key == Key::Escape && s.dialog.is_some() {
+        s.dialog = None;
+        return true;
+    }
+    if s.dialog.is_some() {
+        return dialogs::palette_key(s, event, tx);
+    }
+    let mut chord = String::new();
+    if event.mods.cmd {
+        chord.push_str("Mod+");
+    }
+    if event.mods.ctrl {
+        chord.push_str("Ctrl+");
+    }
+    if event.mods.alt {
+        chord.push_str("Alt+");
+    }
+    if event.mods.shift {
+        chord.push_str("Shift+");
+    }
+    let key = match &event.key {
+        Key::Command(key) => key.to_uppercase().to_string(),
+        Key::Text(key) if key.chars().count() == 1 && !key.chars().next().unwrap().is_control() => {
+            key.to_uppercase()
+        }
+        Key::Enter => "Enter".into(),
+        Key::Tab => "Tab".into(),
+        Key::Backspace => "Backspace".into(),
+        Key::Left => "ArrowLeft".into(),
+        Key::Right => "ArrowRight".into(),
+        Key::Up => "ArrowUp".into(),
+        Key::Down => "ArrowDown".into(),
+        Key::PageUp => "PageUp".into(),
+        Key::PageDown => "PageDown".into(),
+        _ => return false,
+    };
+    chord.push_str(&key);
+    let Some(action) = s
+        .data
+        .preferences
+        .shortcuts
+        .iter()
+        .find_map(|(action, binding)| (*binding == chord).then(|| action.clone()))
+    else {
+        return false;
+    };
+    match action.as_str() {
+        "palette" => s.dialog = Some(Dialog::new(Form::Palette, &[""])),
+        "newSession" => s.launch(Launch {
+            preset: "shell".into(),
+            ..Launch::default()
+        }),
+        "search" if s.view == View::Terminal => {
+            if let Some(id) = s.focused() {
+                s.dialog = Some(Dialog::new(Form::Find(id), &[""]));
+            }
+        }
+        "splitRight" | "splitDown" if s.view == View::Terminal => s.launch(Launch {
+            preset: "shell".into(),
+            direction: Some(if action == "splitRight" {
+                Direction::Horizontal
+            } else {
+                Direction::Vertical
+            }),
+            ..Launch::default()
+        }),
+        "nextPane" => s.shift_pane(1, tx),
+        "previousPane" => s.shift_pane(-1, tx),
+        "nextTab" => s.shift_tab(1, tx),
+        "previousTab" => s.shift_tab(-1, tx),
+        "recentTab" => {
+            if let Some(tab) = s.previous_tab.clone() {
+                s.choose_tab(&tab, tx);
+            }
+        }
+        "workspaceBack" => s.navigate(-1),
+        "workspaceForward" => s.navigate(1),
+        "maximize" => {
+            s.maximized = if s.maximized.is_some() {
+                None
+            } else {
+                s.focused()
+            }
+        }
+        "closePane" => {
+            if let Some(id) = s.focused() {
+                s.close_pane(id);
+            }
+        }
+        "renameTab" => {
+            let title = terminal::tab_title(s);
+            s.dialog = Some(Dialog::new(Form::RenameTab, &[&title]));
+        }
+        "sidebar" => s.preferences(|prefs| prefs.sidebar_collapsed = !prefs.sidebar_collapsed),
+        "git" => {
+            s.refresh_git();
+            s.preferences(|prefs| prefs.git_open = !prefs.git_open);
+        }
+        "settings" => s.set_view(if s.view == View::Settings {
+            s.previous_view
+        } else {
+            View::Settings
+        }),
+        _ => return false,
+    }
+    true
+}

@@ -1,0 +1,24 @@
+ALTER TABLE projects ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE projects ADD COLUMN archived INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE projects ADD COLUMN position REAL NOT NULL DEFAULT 0;
+ALTER TABLE terminal_sessions ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE terminal_sessions ADD COLUMN position REAL NOT NULL DEFAULT 0;
+ALTER TABLE terminal_sessions ADD COLUMN notes TEXT NOT NULL DEFAULT '';
+ALTER TABLE terminal_sessions ADD COLUMN next_action TEXT NOT NULL DEFAULT '';
+ALTER TABLE terminal_sessions ADD COLUMN error TEXT;
+ALTER TABLE terminal_sessions ADD COLUMN revision INTEGER NOT NULL DEFAULT 0;
+CREATE TABLE terminal_layouts (
+  project_id TEXT PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE, data TEXT NOT NULL
+);
+CREATE TABLE terminal_snapshots (
+  session_id TEXT PRIMARY KEY REFERENCES terminal_sessions(id) ON DELETE CASCADE,
+  sequence INTEGER NOT NULL, data TEXT NOT NULL, truncated INTEGER NOT NULL
+);
+CREATE TABLE quick_commands (
+  id TEXT PRIMARY KEY, project_id TEXT REFERENCES projects(id) ON DELETE CASCADE,
+  label TEXT NOT NULL, command TEXT NOT NULL
+);
+CREATE TABLE preferences (key INTEGER PRIMARY KEY CHECK(key = 1), data TEXT NOT NULL);
+CREATE TABLE local_worktrees (
+  project_id TEXT PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE, data TEXT NOT NULL
+);

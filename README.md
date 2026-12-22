@@ -1,44 +1,45 @@
 # RAXZA Orbit
 
-Lean, fully owned **Agentic Development Environment & Project Control Center** built on a **100% Effect TS** monorepo stack inspired by [`pingdotgg/t3code`](https://github.com/pingdotgg/t3code) (used as an architectural reference, without carrying upstream bloat).
+Orbit is a terminal-first developer workspace with a native Rust and Rune ADE for Apple Silicon and an Effect TypeScript control plane.
+
+## Native macOS ADE
+
+Install [Vite+](https://viteplus.dev/guide/) and Rust 1.99.1 or later, then run:
+
+```sh
+vp i
+vp run dev:desktop
+```
+
+Open a project folder in Orbit. Use **New shell** or `⌘T` for a shell, `⌘D` to split right, `⌘⇧D` to split down, and `⌘K` for coding-agent presets and quick commands. Settings lets you configure the executables and arguments for Codex, Claude Code, Antigravity, and OpenCode. Orbit launches the installed CLIs in PTYs.
+
+```sh
+vp run build:macos
+open dist/Orbit.app
+```
+
+The packaging command produces an ad-hoc signed Apple Silicon app for local use. Orbit uses the existing `~/.orbit/local.sqlite` database and its worktrees. Choose `ORBIT_HOME` to use a separate workspace. Close the legacy local runtime before opening the same workspace in the native app. Session history can reopen retained output, and exact agent resume uses the provider's recorded conversation ID.
 
 ## Architecture
 
-| Path                      | Purpose                                                                                           |
-| ------------------------- | ------------------------------------------------------------------------------------------------- |
-| `apps/desktop`            | Thin Electron shell (`sandbox: true`, `contextIsolation: true`, `nodeIntegration: false`)         |
-| `apps/server`             | Local ADE runtime (Effect HTTP/WS, `node:sqlite`, `node-pty`, Git — runs official CLIs in PTYs)   |
-| `apps/api`                | Central Control Plane (100% Effect HTTP, PostgreSQL-ready via `@effect/sql-pg`, fail-closed RBAC) |
-| `apps/web`                | React 19 + Vite+ + Tailwind v4 + Base UI + TanStack Router UI                                     |
-| `packages/contracts`      | Shared Effect `Schema` domain models, metrics, and fail-closed RBAC permission registry           |
-| `packages/client-runtime` | Shared client HTTP/WS runtime & decoders                                                          |
-| `packages/shared`         | Small shared runtime helpers (subpath exports, no barrel)                                         |
-| `packages/ui`             | Shared Tailwind v4 design tokens & UI primitives                                                  |
+| Path                 | Purpose                                                                    |
+| -------------------- | -------------------------------------------------------------------------- |
+| `apps/ade`           | Rune desktop UI, native PTYs, SQLite, Git, task and agent services in Rust |
+| `apps/api`           | Central Control Plane with Effect HTTP and shared fail-closed RBAC         |
+| `apps/web`           | React and Vite+ web client, with the legacy browser ADE                    |
+| `apps/server`        | Legacy Effect HTTP and WebSocket runtime for the browser ADE               |
+| `apps/desktop`       | Legacy sandboxed Electron launcher                                         |
+| `packages/contracts` | Effect Schema models, metrics, and the shared permission registry          |
 
-## Quick Start
-
-Install [Vite+](https://viteplus.dev/guide/) and run `vp i`. Start the local runtime and web client in separate terminals.
+## Legacy browser and Electron ADE
 
 ```sh
 vp run dev:server
 vp run dev:web
+vp run dev:desktop:legacy
 ```
 
-Open `http://127.0.0.1:5173` and add an absolute path to a local project folder. Git worktrees and source control are available when the registered folder is a repository root. Orbit runs the selected shell or agent executable from your PATH. Settings can override each executable and its arguments.
-
-The optional Electron window uses the same workspace. Run `vp run dev:desktop` while the web client and runtime are running. For a built workspace, run `vp run build`, start `@orbit/server`, and open `http://127.0.0.1:4170` or launch Electron with `ORBIT_WEB_URL=http://127.0.0.1:4170`.
-
-The runtime keeps its SQLite database and Orbit-created worktrees under `~/.orbit`. Set `ORBIT_HOME` before starting the runtime to use a separate data directory. Closing a live pane or tab asks for confirmation before stopping its terminals and deleting their saved history.
-
-In the workspace, `Ctrl+T` opens a shell tab. On macOS, `⌘T` also opens a shell tab, `⌘D` splits right, and `⌘⇧D` splits down. Right-click the terminal or pane header for its actions. Drag the header onto another pane to rearrange it or onto a tab to move it there. Use the Electron window for shortcuts that a browser reserves for its own tabs.
-
-On macOS, press `⌘R` to rename the active tab. Type `exit` or press `Ctrl+D` on an empty shell prompt to close its pane. Its scrollback stays in Session history. Right-click a project and choose **Edit project** to change its label and mark.
-
-Orbit titles unnamed agent sessions from the first submitted prompt. On macOS and Linux, it reads Codex's local session record for that terminal. Orbit sets up local Antigravity and Claude Code naming hooks before starting their presets or a new shell with those CLIs on PATH. Existing hooks are preserved. Reopen an agent session that started before its hook was installed. Manual titles take priority. **Settings → Launch presets → Automatic session titles** has hook configuration for custom setups.
-
-Each project folder and linked Git worktree has its own terminal tabs and splits. Use the arrows above the sidebar or `⌘⌥←` and `⌘⌥→` to revisit workspaces. Use `⌘⇧[` and `⌘⇧]` to cycle tabs within the current workspace.
-
-The launch picker includes Codex (`codex`) and Antigravity (`agy`). On macOS and Linux, the sidebar also identifies these and other supported agent CLIs when they run in the foreground of an Orbit shell. The command palette offers **Resume Codex**, which opens Codex's terminal picker when you leave the ID empty, and **Resume Antigravity**, which accepts an ID from `agy conversations list`. An explicit ID stays with the local Orbit session for restart.
+The browser development URL is `http://127.0.0.1:5173`. For the built browser app, start `@orbit/server` and open `http://127.0.0.1:4170`. The legacy Electron launcher also accepts `ORBIT_WEB_URL=http://127.0.0.1:4170`.
 
 ## Verification
 
@@ -46,7 +47,12 @@ The launch picker includes Codex (`codex`) and Antigravity (`agy`). On macOS and
 vp run check
 vp test run
 vp run build
+cargo fmt --all --check
+cargo clippy --locked --all-targets -- -D warnings
+cargo test --locked -p orbit-ade
 ```
+
+See the [native migration record](./docs/orbit/research/NATIVE_ADE.md) for ownership and validation details.
 
 ## Attribution & License
 

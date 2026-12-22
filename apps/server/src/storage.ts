@@ -456,6 +456,35 @@ export function openLocalStore(dbPath: string) {
 
   return {
     dbPath,
+    claimRuntime: (pid: number) => {
+      transaction(() => {
+        db.exec(`CREATE TABLE IF NOT EXISTS desktop_runtime_owner (
+          singleton INTEGER PRIMARY KEY CHECK(singleton = 1), pid INTEGER NOT NULL
+        )`);
+        const owner = db.prepare("SELECT pid FROM desktop_runtime_owner WHERE singleton = 1").get();
+        if (owner) {
+          const existing = owner.pid;
+          if (
+            typeof existing !== "number" ||
+            !Number.isSafeInteger(existing) ||
+            existing <= 1 ||
+            existing > 0x7fffffff
+          )
+            throw new Error("The Orbit runtime lease contains an invalid process ID");
+          try {
+            process.kill(existing, 0);
+            throw new Error("Another Orbit runtime is using this workspace");
+          } catch (error) {
+            if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error;
+          }
+          db.exec("DELETE FROM desktop_runtime_owner WHERE singleton = 1");
+        }
+        db.prepare("INSERT INTO desktop_runtime_owner VALUES (1, ?)").run(pid);
+      });
+      return () => {
+        db.prepare("DELETE FROM desktop_runtime_owner WHERE singleton = 1 AND pid = ?").run(pid);
+      };
+    },
     listProjects: () => allProjects.all().map(project),
     getProject: (id: string) => {
       const row = oneProject.get(id);

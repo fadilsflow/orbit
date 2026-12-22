@@ -1,0 +1,1363 @@
+use std::{rc::Rc, sync::Arc};
+
+use rune::{
+    Color, El, GridRow, Ime, Key, KeyEvent, Phase, PopupMenu, TextStyle, Tx, col, el, grid, row,
+};
+
+use super::*;
+use crate::{agent, layout::Node};
+use design::{divider_v, icons, keycaps, mark, provider_glyph, small_action};
+use rune_kit::{Badge, BadgeVariant, KeybindVariant};
+
+const TERMINAL_PADDING: f32 = 12.0;
+
+pub(super) struct Painted {
+    style: TextStyle,
+    dark: bool,
+    rows: Vec<(Arc<Vec<vt100::Cell>>, Rc<GridRow>)>,
+}
+
+#[derive(Clone)]
+pub(super) struct Selection {
+    id: String,
+    start: (u16, u16),
+    end: (u16, u16),
+}
+
+#[derive(Clone)]
+struct PaneDrag(String);
+
+#[derive(Clone)]
+struct TabDrag(String);
+
+fn clip(element: El) -> El {
+    element.clip_fade(0.0, 0.0, 0.0, 0.0)
+}
+
+/// Terminal tabs rendered directly inside the unified 38px main header (exact Orca layout).
+pub(super) fn header_tabs(s: &State, p: &Palette, k: &Kit) -> El {
+    let tabs = s.layout.all_tabs();
+    let mut strip = row().key("terminal-tabs").h_full().center_y().gap(4.0);
+    if tabs.is_empty() {
+        let project = s.scope.as_ref().and_then(|scope| {
+            s.data
+                .projects
+                .iter()
+                .find(|project| project.id == scope.project)
+        });
+        let name = project.map_or("Terminal", |project| project.name.as_str());
+        return row()
+            .key("terminal-header-empty")
+            .role("tablist")
+            .label("Terminal tabs")
+            .h_full()
+            .center_y()
+            .gap(6.0)
+            .pl(4.0)
+            .child(mark(&icons::TERMINAL, p.quiet))
+            .child(label(name, 12.5, 580.0, p.ink_bright).truncate());
+    }
+    for tab in tabs {
+        let id = tab.id.clone();
+        let focused = tab.focus.as_deref().or_else(|| tab.root.ids().next());
+        let session =
+            focused.and_then(|id| s.data.sessions.iter().find(|session| session.id == id));
+        let name = tab
+            .title
+            .as_deref()
+            .or_else(|| session.map(|session| session.title.as_str()))
+            .unwrap_or("Terminal");
+        let selected = s
+            .layout
+            .tabs
+            .as_ref()
+            .is_none_or(|tabs| tabs.active_id == id);
+        let selected_id = id.clone();
+        let tab_drop = id.clone();
+        let pane_drop = focused.map(str::to_owned);
+        let rename = name.to_owned();
+        let rename_id = id.clone();
+        let pane_count = tab.root.ids().count();
+        let provider = session
+            .map(|session| provider_name(s, session))
+            .unwrap_or("shell");
+        let title = row()
+            .center_y()
+            .gap(6.0)
+            .min_w(0.0)
+            .shrink()
+            .child(provider_mark(
+                provider,
+                if selected { p.ink_bright } else { p.quiet },
+            ))
+            .child(
+                label(
+                    name,
+                    12.0,
+                    if selected { 580.0 } else { 460.0 },
+                    if selected { p.ink_bright } else { p.quiet },
+                )
+                .truncate()
+                .shrink(),
+            );
+        let mut face = row()
+            .center_y()
+            .gap(6.0)
+            .h(26.0)
+            .px(9.0)
+            .radius(5.0)
+            .min_w(54.0)
+            .max_w(220.0)
+            .fill(if selected {
+                p.selected
+            } else {
+                Color::TRANSPARENT
+            })
+            .hover_fill(if selected { p.selected } else { p.hover })
+            .border(
+                1.0,
+                if selected {
+                    Color::srgb(if p.dark { 0x3c3c3c } else { 0xd0d4dc })
+                } else {
+                    Color::TRANSPARENT
+                },
+            )
+            .child(title);
+        if pane_count > 1 {
+            face = face.child(
+                Badge::new(pane_count.to_string())
+                    .variant(BadgeVariant::Subtle)
+                    .mono()
+                    .non_live()
+                    .build(k),
+            );
+        }
+        strip = strip.child(
+            rune_kit::headless::Button::new(face)
+                .label(name)
+                .pressed(selected)
+                .press_on_return(true)
+                .on_press(move |s: &mut State, tx: &mut Tx| s.choose_tab(&selected_id, tx))
+                .build()
+                .role("tab")
+                .a11y_selected(selected)
+                .key(format!("tab-{id}"))
+                .drag_payload(TabDrag(id))
+                .on_secondary_press(move |s: &mut State, point, tx| {
+                    let id = rename_id.clone();
+                    let name = rename.clone();
+                    tx.popup_menu(
+                        PopupMenu::picker([("rename", "Rename tab")], ""),
+                        point,
+                        move |s: &mut State, picked, tx| {
+                            if picked == Some("rename") {
+                                s.choose_tab(&id, tx);
+                                s.dialog = Some(Dialog::new(Form::RenameTab, &[&name]));
+                            }
+                        },
+                    );
+                    let _ = s;
+                })
+                .on_payload_drop_as(move |s: &mut State, source: &TabDrag, _, _| {
+                    s.layout.reorder_tab(&source.0, &tab_drop);
+                    s.save_layout();
+                })
+                .on_payload_drop_as(move |s: &mut State, source: &PaneDrag, _, tx| {
+                    if let Some(target) = &pane_drop {
+                        s.layout
+                            .move_pane(&source.0, target, Some((Direction::Horizontal, false)));
+                        s.save_layout();
+                        tx.focus(format!("terminal-{}", source.0), false);
+                    }
+                }),
+        );
+    }
+    row()
+        .key("terminal-tab-bar")
+        .role("tablist")
+        .label("Terminal tabs")
+        .w_full()
+        .h_full()
+        .center_y()
+        .gap(2.0)
+        .child(
+            row()
+                .key("terminal-tab-scroll")
+                .min_w(0.0)
+                .shrink()
+                .h_full()
+                .center_y()
+                .scroll_x()
+                .scroll_edge_fade(8.0)
+                .child(strip),
+        )
+        .child(
+            small_action(k, &icons::PLUS, "New terminal tab (⌘T)", new_shell)
+                .key("new-terminal-tab"),
+        )
+        .child(el().key("terminal-tab-spacer").grow(1.0))
+}
+
+pub(super) fn workspace(s: &State, p: &Palette, k: &Kit) -> El {
+    let content = if let Some(id) = &s.maximized {
+        pane(s, p, k, id)
+    } else if let Some(root) = &s.layout.root {
+        node(s, p, k, root)
+    } else {
+        empty_workspace(s, p, k)
+    }
+    .key("terminal-content");
+    let mut body = row()
+        .key("terminal-body")
+        .grow(1.0)
+        .min_h(0.0)
+        .min_w(0.0)
+        .child(content.grow(1.0).min_w(0.0).min_h(0.0));
+    if s.data.preferences.git_open {
+        body = body.child(super::panels::git_drawer(s, p, k).key("git-drawer-slot"));
+    }
+    col()
+        .key("terminal-workspace")
+        .grow(1.0)
+        .min_h(0.0)
+        .min_w(0.0)
+        .w_full()
+        .child(body)
+        .child(status_bar(s, p, k))
+}
+
+fn new_shell(s: &mut State, _: &mut Tx) {
+    s.launch(Launch {
+        preset: "shell".into(),
+        ..Launch::default()
+    });
+}
+
+fn empty_workspace(s: &State, p: &Palette, k: &Kit) -> El {
+    let open = s.scope.is_some();
+    let title = if !s.ready {
+        "Opening workspace…"
+    } else if open {
+        "Start a session"
+    } else {
+        "Open a project folder"
+    };
+    let glyph = if open {
+        &icons::TERMINAL
+    } else {
+        &icons::FOLDER
+    };
+    let mut body = col()
+        .w_full()
+        .grow(1.0)
+        .padding(24.0)
+        .center()
+        .gap(12.0)
+        .child(
+            el().size(46.0, 46.0)
+                .radius(12.0)
+                .fill(p.surface)
+                .border(1.0, p.rule)
+                .center()
+                .child(rune::icon(glyph, 24.0).color(p.accent)),
+        )
+        .child(label(title, 24.0, 650.0, p.ink));
+    if s.ready {
+        let actions = if open {
+            col()
+                .items_center()
+                .gap(14.0)
+                .child(
+                    row()
+                        .center_y()
+                        .gap(8.0)
+                        .child(primary(k, "New shell", new_shell).key("empty-new-shell"))
+                        .child(design::outline_button(k, "Launch agent…", |s, _| {
+                            s.dialog = Some(Dialog::new(Form::Palette, &[""]))
+                        })),
+                )
+                .child(
+                    row()
+                        .center_y()
+                        .gap(12.0)
+                        .child(
+                            row()
+                                .center_y()
+                                .gap(5.0)
+                                .child(keycaps(k, "Mod+T", KeybindVariant::Ghost))
+                                .child(label("Shell", 11.0, 480.0, p.faint)),
+                        )
+                        .child(
+                            row()
+                                .center_y()
+                                .gap(5.0)
+                                .child(keycaps(k, "Mod+K", KeybindVariant::Ghost))
+                                .child(label("Commands", 11.0, 480.0, p.faint)),
+                        )
+                        .child(
+                            row()
+                                .center_y()
+                                .gap(5.0)
+                                .child(keycaps(k, "Mod+D", KeybindVariant::Ghost))
+                                .child(label("Split", 11.0, 480.0, p.faint)),
+                        ),
+                )
+        } else {
+            row().center_y().child(
+                primary(k, "Open Folder…", super::dialogs::open_folder).key("empty-open-folder"),
+            )
+        };
+        body = body.child(actions);
+    }
+    body
+}
+
+fn status_bar(s: &State, p: &Palette, k: &Kit) -> El {
+    let focused = s.layout.focus.as_deref();
+    let session = focused.and_then(|id| s.data.sessions.iter().find(|session| session.id == id));
+    let live = s
+        .data
+        .sessions
+        .iter()
+        .filter(|session| session.status == "running")
+        .count();
+    let mut bar = row()
+        .key("terminal-status-bar")
+        .w_full()
+        .h(26.0)
+        .center_y()
+        .gap(7.0)
+        .px(11.0)
+        .fill(p.surface)
+        .border_sides([1.0, 0.0, 0.0, 0.0], p.rule)
+        .child(
+            el().key("status-live-dot")
+                .size(6.0, 6.0)
+                .radius(3.0)
+                .fill(if live > 0 { p.green } else { p.faint })
+                .a11y_hidden(),
+        )
+        .child(label(format!("{live} live"), 10.5, 500.0, p.quiet).key("status-live-count"));
+    if let Some(branch) = s.git.as_ref().and_then(|git| git.branch.as_deref()) {
+        bar = bar.child(divider_v(k).key("status-branch-sep")).child(
+            row()
+                .key("status-branch")
+                .center_y()
+                .gap(4.0)
+                .child(rune::icon(&icons::BRANCH, 11.5).color(p.faint))
+                .child(label(branch, 10.5, 480.0, p.quiet).truncate().max_w(160.0)),
+        );
+    }
+    bar = bar.child(el().key("status-spacer").grow(1.0));
+    if let Some(session) = session {
+        let name = session
+            .cwd
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or("/");
+        bar = bar.child(
+            row()
+                .key("status-cwd")
+                .center_y()
+                .gap(4.0)
+                .min_w(0.0)
+                .shrink()
+                .child(rune::icon(&icons::FOLDER, 11.5).color(p.faint))
+                .child(
+                    label(name, 10.5, 480.0, p.quiet)
+                        .truncate()
+                        .shrink()
+                        .help(session.cwd.display().to_string()),
+                ),
+        );
+    }
+    if let Some(id) = focused
+        && let Some(frame) = s.frames.get(id)
+    {
+        if frame.scroll > 0 {
+            let session = id.to_owned();
+            bar = bar.child(divider_v(k).key("status-scroll-sep")).child(
+                button(
+                    k,
+                    format!("{} lines back  ↓", frame.scroll),
+                    move |s, _| {
+                        let session = session.clone();
+                        s.request(move |core| core.scroll(&session, isize::MIN));
+                    },
+                )
+                .h(22.0)
+                .label("Return to latest terminal output")
+                .key("terminal-scroll-bottom"),
+            );
+        }
+        bar = bar.child(divider_v(k).key("status-dim-sep")).child(
+            label(
+                format!("{} × {}", frame.cols, frame.rows.len()),
+                10.5,
+                500.0,
+                p.faint,
+            )
+            .key("status-dimensions")
+            .font(TextStyle::new(10.5, 500.0).mono())
+            .help(format!("{} lines in scrollback", frame.history)),
+        );
+    }
+    bar = bar.child(divider_v(k).key("status-cmd-sep")).child(
+        row()
+            .key("status-commands")
+            .center_y()
+            .gap(4.0)
+            .child(keycaps(k, "Mod+K", KeybindVariant::Ghost))
+            .child(label("Commands", 10.5, 480.0, p.faint)),
+    );
+    bar
+}
+
+pub(super) fn provider_name<'a>(s: &'a State, session: &'a crate::domain::Session) -> &'a str {
+    s.agents
+        .get(&session.id)
+        .map(|(name, _)| name.as_str())
+        .or(session.native_provider.as_deref())
+        .unwrap_or(&session.preset)
+}
+
+pub(super) fn provider_mark(name: &str, color: Color) -> El {
+    mark(provider_glyph(name), color)
+}
+
+pub(super) fn tab_title(s: &State) -> String {
+    s.layout
+        .tabs
+        .as_ref()
+        .and_then(|tabs| tabs.active_title.clone())
+        .or_else(|| {
+            s.layout.focus.as_ref().and_then(|id| {
+                s.data
+                    .sessions
+                    .iter()
+                    .find(|session| session.id == *id)
+                    .map(|session| session.title.clone())
+            })
+        })
+        .unwrap_or_else(|| "Terminal".into())
+}
+
+fn node(s: &State, p: &Palette, k: &Kit, node_value: &Node) -> El {
+    match node_value {
+        Node::Pane { session_id, .. } => pane(s, p, k, session_id),
+        Node::Split {
+            split_id,
+            direction,
+            ratio,
+            first,
+            second,
+        } => {
+            let horizontal = *direction == Direction::Horizontal;
+            let ratio = ratio.clamp(0.1, 0.9);
+            let id = split_id.clone();
+            let drag_id = id.clone();
+            let handle = el()
+                .key(format!("divider-{id}"))
+                .center()
+                .hover_fill(p.accent.alpha(0.35))
+                .cursor(if horizontal {
+                    rune::Cursor::ResizeEw
+                } else {
+                    rune::Cursor::ResizeNs
+                })
+                .role("separator")
+                .label("Resize terminal split")
+                .on_drag(move |s: &mut State, drag, _| {
+                    let extent = s
+                        .split_extent
+                        .get(&drag_id)
+                        .copied()
+                        .unwrap_or(600.0)
+                        .max(1.0);
+                    let delta = if horizontal { drag.dx } else { drag.dy };
+                    match drag.phase {
+                        Phase::Down => s.resize_origin = Some((drag_id.clone(), ratio)),
+                        Phase::Move | Phase::Up => {
+                            if let Some((which, original)) = &s.resize_origin
+                                && which == &drag_id
+                                && let Some(root) = &mut s.layout.root
+                            {
+                                root.resize(
+                                    &drag_id,
+                                    if drag.cancelled() {
+                                        *original
+                                    } else {
+                                        *original + delta / extent
+                                    },
+                                );
+                            }
+                            if drag.phase == Phase::Up {
+                                s.resize_origin = None;
+                                s.save_layout();
+                            }
+                        }
+                    }
+                });
+            let handle = if horizontal {
+                handle
+                    .w(4.0)
+                    .h_full()
+                    .child(el().w(1.0).h_full().fill(p.rule).a11y_hidden())
+            } else {
+                handle
+                    .h(4.0)
+                    .w_full()
+                    .child(el().h(1.0).w_full().fill(p.rule).a11y_hidden())
+            };
+            let split = if horizontal { row() } else { col() };
+            let measured = id.clone();
+            split
+                .key(id)
+                .on_layout(move |s: &mut State, rect| {
+                    s.split_extent
+                        .insert(measured.clone(), if horizontal { rect[2] } else { rect[3] });
+                })
+                .grow(1.0)
+                .w_full()
+                .h_full()
+                .min_h(0.0)
+                .min_w(0.0)
+                .child(node(s, p, k, first).grow(ratio).min_h(0.0).min_w(0.0))
+                .child(handle)
+                .child(
+                    node(s, p, k, second)
+                        .grow(1.0 - ratio)
+                        .min_h(0.0)
+                        .min_w(0.0),
+                )
+        }
+    }
+}
+
+fn pane(s: &State, p: &Palette, k: &Kit, id: &str) -> El {
+    let running = s
+        .data
+        .sessions
+        .iter()
+        .any(|session| session.id == id && session.status == "running");
+    let info = s.data.sessions.iter().find(|session| session.id == id);
+    let title = info.map_or("Terminal", |session| session.title.as_str());
+    let failure = info.and_then(|session| session.error.as_deref());
+    let selected = s.layout.focus.as_deref() == Some(id);
+    let focus_id = id.to_owned();
+    let menu_id = id.to_owned();
+    let close_id = id.to_owned();
+    let activate_id = id.to_owned();
+    let provider = info
+        .map(|session| provider_name(s, session))
+        .unwrap_or("shell");
+    let observed = s
+        .agents
+        .get(id)
+        .and_then(|(_, activity)| activity.as_deref());
+    let dot = match observed {
+        Some("working" | "done") => p.green,
+        Some("waiting") => p.amber,
+        Some("error") => p.red,
+        _ if running => p.green,
+        _ => p.quiet,
+    };
+    let mut header = row()
+        .key(format!("pane-header-{id}"))
+        .drag_payload(PaneDrag(id.to_owned()))
+        .h(28.0)
+        .w_full()
+        .px(10.0)
+        .gap(5.0)
+        .center_y()
+        .fill(if selected { p.canvas } else { p.surface })
+        .border_sides(
+            [if selected { 1.0 } else { 0.0 }, 0.0, 1.0, 0.0],
+            if selected { p.accent_solid } else { p.rule },
+        )
+        .on_press(move |s: &mut State, tx: &mut Tx| focus(s, &activate_id, tx))
+        .child(provider_mark(
+            provider,
+            if selected { p.ink_bright } else { p.faint },
+        ))
+        .child(
+            label(
+                title,
+                11.5,
+                if selected { 580.0 } else { 460.0 },
+                if selected { p.ink_bright } else { p.quiet },
+            )
+            .truncate()
+            .grow(1.0),
+        );
+    if let Some(activity) = observed {
+        let variant = match activity {
+            "working" | "done" => BadgeVariant::Success,
+            "waiting" => BadgeVariant::Warning,
+            "error" => BadgeVariant::Danger,
+            _ => BadgeVariant::Subtle,
+        };
+        header = header.child(Badge::new(activity).variant(variant).non_live().build(k));
+    } else {
+        header = header.child(el().size(6.0, 6.0).radius(3.0).fill(dot).help(if running {
+            "Running"
+        } else {
+            "Exited"
+        }));
+    }
+    let maximized = s.maximized.is_some();
+    header = header
+        .child(
+            small_action(
+                k,
+                if maximized {
+                    &icons::COLLAPSE
+                } else {
+                    &icons::EXPAND
+                },
+                if maximized {
+                    "Restore panes"
+                } else {
+                    "Maximize pane"
+                },
+                move |s, _| {
+                    s.maximized = if s.maximized.is_some() {
+                        None
+                    } else {
+                        Some(focus_id.clone())
+                    };
+                },
+            )
+            .key(format!("pane-maximize-{id}")),
+        )
+        .child(small_action(
+            k,
+            &icons::OUTLINE_DOTS,
+            "Session actions",
+            move |s, tx| session_menu(s, &menu_id, tx),
+        ))
+        .child(small_action(k, &icons::CLOSE, "Close pane", move |s, _| {
+            s.close_pane(close_id.clone())
+        }));
+
+    let tab_zoom = s
+        .layout
+        .tabs
+        .as_ref()
+        .and_then(|tab| s.tab_zoom.get(&tab.active_id))
+        .copied()
+        .unwrap_or(0.0);
+    let zoom = s.page_zoom + tab_zoom + s.pane_zoom.get(id).copied().unwrap_or(0.0);
+    let size = (s.data.preferences.font_size + zoom).clamp(9.0, 32.0);
+    let width = size * 0.6;
+    let height = (size * s.data.preferences.line_height.clamp(1.0, 2.3)).max(size + 1.0);
+    let family = s
+        .data
+        .preferences
+        .font_family
+        .split(',')
+        .next()
+        .unwrap_or("")
+        .trim();
+    let mut style = TextStyle::new(size, 400.0).mono().lh(height);
+    if !family.is_empty() && family != "monospace" {
+        style = style.family(rune::Family::intern(family));
+    }
+    let mut inner = el().size(0.0, 0.0);
+    if let Some(frame) = s.frames.get(id) {
+        let rows = paint_rows(s, id, frame, p, style);
+        inner = grid(frame.cols, width, height, rows);
+        if selected
+            && running
+            && let Some((row, col)) = frame.cursor
+        {
+            inner = inner
+                .grid_caret(col, row)
+                .grid_caret_color(p.accent)
+                .ime_cursor()
+                .ime_option_as_alt_mode(rune::OptionAsAlt::Left)
+                .ime_purpose(rune::ImePurpose::Terminal);
+        }
+    }
+    let input_id = id.to_owned();
+    let wheel_id = id.to_owned();
+    let paste_id = id.to_owned();
+    let size_id = id.to_owned();
+    let drag_id = id.to_owned();
+    let context_id = id.to_owned();
+    let mut terminal = col()
+        .key(format!("terminal-{id}"))
+        .grow(1.0)
+        .min_h(0.0)
+        .min_w(0.0)
+        .w_full()
+        .padding(TERMINAL_PADDING)
+        .focusable(true)
+        .role("terminal")
+        .label(format!("{title} terminal"))
+        .fill(p.canvas)
+        .cursor(rune::Cursor::Text)
+        .on_key(move |s: &mut State, event, tx| key(s, &input_id, event, tx))
+        .on_paste(move |s: &mut State, text, _| paste(s, &paste_id, text))
+        .on_layout(move |s: &mut State, rect| {
+            if running {
+                let rows = ((rect[3] - 2.0 * TERMINAL_PADDING) / height)
+                    .floor()
+                    .clamp(2.0, 200.0) as u16;
+                let cols = ((rect[2] - 2.0 * TERMINAL_PADDING) / width)
+                    .floor()
+                    .clamp(4.0, 400.0) as u16;
+                s.resize(size_id.clone(), rows, cols);
+            }
+        })
+        .on_wheel(move |s: &mut State, event, _| {
+            if event.dy == 0.0 {
+                return false;
+            }
+            let delta = (event.dy / height).abs().ceil().clamp(1.0, 20.0) as isize
+                * if event.dy > 0.0 { 1 } else { -1 };
+            let id = wheel_id.clone();
+            let (row, col) = cell_at(event.x, event.y, width, height);
+            if !event.mods.shift
+                && send_mouse(s, &id, if delta > 0 { 64 } else { 65 }, row, col, false)
+            {
+                return true;
+            }
+            s.request(move |core| core.scroll(&id, delta));
+            true
+        })
+        .on_drag(move |s: &mut State, drag, tx| {
+            let (row, col) = cell_at(drag.x, drag.y, width, height);
+            if drag.phase == Phase::Down {
+                focus(s, &drag_id, tx);
+            }
+            if !tx.mods().shift && mouse_drag(s, &drag_id, row, col, drag.phase) {
+                return;
+            }
+            match drag.phase {
+                Phase::Down => {
+                    s.selection = Some(Selection {
+                        id: drag_id.clone(),
+                        start: (row, col),
+                        end: (row, col),
+                    })
+                }
+                Phase::Move | Phase::Up => {
+                    if let Some(selection) = &mut s.selection
+                        && selection.id == drag_id
+                    {
+                        selection.end = (row, col);
+                    }
+                    if drag.phase == Phase::Up && tx.mods().cmd {
+                        open_link(s, &drag_id, row, col, tx);
+                    }
+                }
+            }
+        })
+        .on_secondary_press(move |s: &mut State, _, tx| session_menu(s, &context_id, tx));
+    if let Some(error) = failure {
+        terminal = terminal.child(label(error, 11.0, 500.0, p.red).wrap());
+    }
+    terminal = terminal.child(inner);
+    let drop_id = id.to_owned();
+    clip(
+        col()
+            .key(format!("pane-{id}"))
+            .on_payload_drop_as(move |s: &mut State, source: &PaneDrag, point, tx| {
+                let x = point.x / point.w.max(1.0);
+                let y = point.y / point.h.max(1.0);
+                let placement = if x < 0.22 {
+                    Some((Direction::Horizontal, true))
+                } else if x > 0.78 {
+                    Some((Direction::Horizontal, false))
+                } else if y < 0.24 {
+                    Some((Direction::Vertical, true))
+                } else if y > 0.76 {
+                    Some((Direction::Vertical, false))
+                } else {
+                    None
+                };
+                s.layout.move_pane(&source.0, &drop_id, placement);
+                s.save_layout();
+                tx.focus(format!("terminal-{}", source.0), false);
+            })
+            .grow(1.0)
+            .min_w(0.0)
+            .min_h(0.0)
+            .child(header)
+            .child(clip(terminal)),
+    )
+}
+
+fn cell_at(x: f32, y: f32, width: f32, height: f32) -> (u16, u16) {
+    (
+        ((y - TERMINAL_PADDING) / height).floor().max(0.0) as u16,
+        ((x - TERMINAL_PADDING) / width).floor().max(0.0) as u16,
+    )
+}
+
+fn focus(s: &mut State, id: &str, tx: &mut Tx) {
+    if s.layout.focus.as_deref() != Some(id) {
+        s.layout.focus = Some(id.into());
+        s.save_layout();
+    }
+    tx.focus(format!("terminal-{id}"), false);
+}
+
+fn paint_rows(
+    s: &State,
+    id: &str,
+    frame: &Frame,
+    p: &Palette,
+    style: TextStyle,
+) -> Vec<Rc<GridRow>> {
+    let mut all = s.painted.borrow_mut();
+    let cache = all.entry(id.into()).or_insert_with(|| Painted {
+        style,
+        dark: p.dark,
+        rows: Vec::new(),
+    });
+    if cache.style != style || cache.dark != p.dark {
+        cache.style = style;
+        cache.dark = p.dark;
+        cache.rows.clear();
+    }
+    let selection = s.selection.as_ref().filter(|selection| selection.id == id);
+    let mut new = Vec::with_capacity(frame.rows.len());
+    let mut painted = Vec::with_capacity(frame.rows.len());
+    for (index, cells) in frame.rows.iter().enumerate() {
+        let range =
+            selection.and_then(|selection| selection_columns(selection, index as u16, frame.cols));
+        let cached = cache
+            .rows
+            .get(index)
+            .filter(|(old, _)| Arc::ptr_eq(old, cells))
+            .map(|(_, row)| row.clone());
+        let base = cached.unwrap_or_else(|| Rc::new(paint_row(cells, p, style, None)));
+        painted.push(if range.is_some() {
+            Rc::new(paint_row(cells, p, style, range))
+        } else {
+            base.clone()
+        });
+        new.push((cells.clone(), base));
+    }
+    cache.rows = new;
+    painted
+}
+
+fn selection_columns(selection: &Selection, row: u16, cols: u16) -> Option<(u16, u16)> {
+    let start = selection.start.min(selection.end);
+    let end = selection.start.max(selection.end);
+    if start == end || !(start.0..=end.0).contains(&row) {
+        return None;
+    }
+    let first = if start.0 == row { start.1 } else { 0 };
+    let last = if end.0 == row {
+        end.1.saturating_add(1).min(cols)
+    } else {
+        cols
+    };
+    (first < last).then_some((first, last))
+}
+
+fn paint_row(
+    cells: &[vt100::Cell],
+    p: &Palette,
+    style: TextStyle,
+    selection: Option<(u16, u16)>,
+) -> GridRow {
+    let narrow: String = cells
+        .iter()
+        .map(|cell| {
+            if plain_narrow(cell) {
+                char::from(cell.contents().as_bytes()[0])
+            } else {
+                ' '
+            }
+        })
+        .collect();
+    let mut line = GridRow::new(narrow, Vec::new(), style).color(p.ink);
+    let mut shapes = None;
+    let mut reading = String::new();
+    let mut background: Option<(u16, u16, Color)> = None;
+    for (index, cell) in cells.iter().enumerate() {
+        let col = index as u16;
+        if !cell.is_wide_continuation() {
+            if cell.has_contents() {
+                reading.push_str(cell.contents());
+            } else {
+                reading.push(' ');
+            }
+        }
+        let mut fg = ansi(cell.fgcolor(), p.ink, p.dark);
+        let mut bg = ansi(cell.bgcolor(), p.canvas, p.dark);
+        if cell.inverse() {
+            std::mem::swap(&mut fg, &mut bg);
+        }
+        if selection.is_some_and(|(start, end)| (start..end).contains(&col)) {
+            bg = if p.dark {
+                Color::srgb(0x264f78)
+            } else {
+                Color::srgb(0xdce6fd)
+            };
+        }
+        match background {
+            Some((start, _, color)) if color == bg => background = Some((start, col + 1, color)),
+            Some((start, end, color)) => {
+                if color != p.canvas {
+                    line = line.fill(start, end, color);
+                }
+                background = Some((col, col + 1, bg));
+            }
+            None => background = Some((col, col + 1, bg)),
+        }
+        if cell.has_contents() && !cell.is_wide_continuation() && !plain_narrow(cell) {
+            let mut face = style;
+            face.weight = if cell.bold() { 650.0 } else { 400.0 };
+            face.italic = cell.italic();
+            if cell.dim() {
+                fg = fg.alpha(0.64);
+            }
+            let wide = if cell.is_wide() { 2 } else { 1 };
+            let value = cell.contents();
+            if let Some([left, top, right, bottom]) = block_geometry(value) {
+                let width = style.size * 0.6;
+                let height = style.line_height;
+                let x = f32::from(col) * width;
+                let block = [
+                    x + left * width,
+                    top * height,
+                    (right - left) * width,
+                    (bottom - top) * height,
+                ];
+                let shape = shapes.take().unwrap_or_else(rune::Shape::new);
+                shapes = Some(shape.rect(block, fg));
+            } else {
+                line = line.cell(col, wide, value.to_owned(), face, fg);
+            }
+            if cell.underline() {
+                line = line.cell_decoration(col, rune::TextDecoration::underline(0..value.len()));
+            }
+        }
+    }
+    if let Some((start, end, color)) = background
+        && color != p.canvas
+    {
+        line = line.fill(start, end, color);
+    }
+    if let Some(shapes) = shapes {
+        line = line.shape(shapes);
+    }
+    line.reading_line(reading.trim_end().to_owned())
+}
+
+fn plain_narrow(cell: &vt100::Cell) -> bool {
+    matches!(cell.contents().as_bytes(), [b' '..=b'~'])
+        && cell.fgcolor() == vt100::Color::Default
+        && !cell.inverse()
+        && !cell.bold()
+        && !cell.italic()
+        && !cell.underline()
+        && !cell.dim()
+}
+
+fn block_geometry(value: &str) -> Option<[f32; 4]> {
+    let mut chars = value.chars();
+    let glyph = chars.next()?;
+    if chars.next().is_some() {
+        return None;
+    }
+    Some(match glyph {
+        '▀' => [0.0, 0.0, 1.0, 0.5],
+        '▁'..='█' => [0.0, 1.0 - ((glyph as u32 - 0x2580) as f32 / 8.0), 1.0, 1.0],
+        '▉'..='▏' => [0.0, 0.0, (0x2590 - glyph as u32) as f32 / 8.0, 1.0],
+        '▐' => [0.5, 0.0, 1.0, 1.0],
+        '▔' => [0.0, 0.0, 1.0, 0.125],
+        '▕' => [0.875, 0.0, 1.0, 1.0],
+        _ => return None,
+    })
+}
+
+fn ansi(color: vt100::Color, default: Color, dark: bool) -> Color {
+    // Exact VS Code Dark Modern and Orbit Light terminal palettes matching `apps/web/src/terminal-view.tsx`.
+    const DARK: [u32; 16] = [
+        0x2f3337, 0xcd3131, 0x0dbc79, 0xe5e510, 0x2472c8, 0xbc3fbc, 0x11a8cd, 0xe5e5e5, 0x85878e,
+        0xf14c4c, 0x23d18b, 0xf5f543, 0x3b8eea, 0xd670d6, 0x29b8db, 0xe5e5e5,
+    ];
+    const LIGHT: [u32; 16] = [
+        0x27292e, 0xae3434, 0x047454, 0xa35c13, 0x265ad9, 0x8f3597, 0x066a80, 0x535963, 0x676b74,
+        0xad2636, 0x19896c, 0x9b5817, 0x2457b9, 0x963493, 0x0b6b81, 0x212328,
+    ];
+    match color {
+        vt100::Color::Default => default,
+        vt100::Color::Rgb(r, g, b) => {
+            Color::srgb(u32::from(r) << 16 | u32::from(g) << 8 | u32::from(b))
+        }
+        vt100::Color::Idx(i @ 0..=15) => Color::srgb(if dark {
+            DARK[i as usize]
+        } else {
+            LIGHT[i as usize]
+        }),
+        vt100::Color::Idx(i @ 16..=231) => {
+            let index = u32::from(i) - 16;
+            let level = |c| if c == 0 { 0 } else { 55 + 40 * c };
+            Color::srgb((level(index / 36) << 16) | (level(index / 6 % 6) << 8) | level(index % 6))
+        }
+        vt100::Color::Idx(i) => Color::srgb((8 + u32::from(i - 232) * 10) * 0x010101),
+    }
+}
+
+fn copy_selection(s: &mut State, id: &str, tx: &mut Tx) {
+    let Some(frame) = s.frames.get(id) else {
+        return;
+    };
+    let selection = s
+        .selection
+        .as_ref()
+        .filter(|selection| selection.id == id && selection.start != selection.end);
+    let mut lines = Vec::new();
+    for (index, cells) in frame.rows.iter().enumerate() {
+        let range = match selection {
+            Some(selection) => selection_columns(selection, index as u16, frame.cols),
+            None => Some((0, frame.cols)),
+        };
+        if let Some((first, last)) = range {
+            let line = cells
+                .iter()
+                .skip(first as usize)
+                .take((last - first) as usize)
+                .filter(|cell| !cell.is_wide_continuation())
+                .map(|cell| {
+                    if cell.has_contents() {
+                        cell.contents()
+                    } else {
+                        " "
+                    }
+                })
+                .collect::<String>();
+            lines.push(line.trim_end().to_owned());
+        }
+    }
+    tx.copy(lines.join("\n").trim_end_matches('\n').to_owned());
+}
+
+fn open_link(s: &mut State, id: &str, row: u16, col: u16, tx: &mut Tx) {
+    let Some(cells) = s
+        .frames
+        .get(id)
+        .and_then(|frame| frame.rows.get(row as usize))
+    else {
+        return;
+    };
+    let word = cells[..(col as usize).min(cells.len())]
+        .iter()
+        .rev()
+        .take_while(|c| c.has_contents() && !c.contents().contains(char::is_whitespace))
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
+        .chain(
+            cells
+                .iter()
+                .skip(col as usize)
+                .take_while(|c| c.has_contents() && !c.contents().contains(char::is_whitespace)),
+        )
+        .map(vt100::Cell::contents)
+        .collect::<String>();
+    let url = word.trim_matches(['"', '\'', '<', '>', '(', ')', '[', ']', ',', '.']);
+    if (url.starts_with("https://") || url.starts_with("http://"))
+        && let Err(error) = tx.open_url(url)
+    {
+        s.notice = Some(error.to_string());
+    }
+}
+
+fn paste(s: &mut State, id: &str, text: &str) {
+    let bracketed = s.frames.get(id).is_some_and(|frame| frame.bracketed_paste);
+    let mut value = text.replace('\u{1b}', "");
+    if bracketed {
+        value = format!("\x1b[200~{value}\x1b[201~");
+    } else {
+        value = value.replace("\r\n", "\r").replace('\n', "\r");
+    }
+    send(s, id, value.into_bytes());
+}
+
+fn send(s: &mut State, id: &str, bytes: Vec<u8>) {
+    if !s
+        .data
+        .sessions
+        .iter()
+        .any(|session| session.id == id && session.status == "running")
+    {
+        return;
+    }
+    let id = id.to_owned();
+    s.request(move |core| core.input(&id, bytes));
+}
+
+fn key(s: &mut State, id: &str, event: &KeyEvent, tx: &mut Tx) -> bool {
+    if event.mods.cmd {
+        match event.edit_command() {
+            Some('c') => {
+                copy_selection(s, id, tx);
+                return true;
+            }
+            Some('v') => {
+                let id = id.to_owned();
+                tx.read_clipboard(move |s: &mut State, content, _| {
+                    paste(s, &id, content.text());
+                });
+                return true;
+            }
+            _ => return false,
+        }
+    }
+    if event.mods.shift && matches!(event.key, Key::PageUp | Key::PageDown) {
+        let id = id.to_owned();
+        let delta = if event.key == Key::PageUp { 20 } else { -20 };
+        s.request(move |core| core.scroll(&id, delta));
+        return true;
+    }
+    let application = s
+        .frames
+        .get(id)
+        .is_some_and(|frame| frame.application_cursor);
+    if let Some(bytes) = encode_key(event, application, tx.key_base()) {
+        send(s, id, bytes);
+        true
+    } else {
+        false
+    }
+}
+
+fn encode_key(event: &KeyEvent, application: bool, base: Option<char>) -> Option<Vec<u8>> {
+    let mods = event.mods;
+    let modifier = 1 + u8::from(mods.shift) + 2 * u8::from(mods.alt) + 4 * u8::from(mods.ctrl);
+    let arrow = match event.key {
+        Key::Up => Some('A'),
+        Key::Down => Some('B'),
+        Key::Right => Some('C'),
+        Key::Left => Some('D'),
+        Key::Home => Some('H'),
+        Key::End => Some('F'),
+        _ => None,
+    };
+    if let Some(arrow) = arrow {
+        let code = if modifier != 1 {
+            format!("\x1b[1;{modifier}{arrow}")
+        } else if application {
+            format!("\x1bO{arrow}")
+        } else {
+            format!("\x1b[{arrow}")
+        };
+        return Some(code.into_bytes());
+    }
+    let code = match &event.key {
+        Key::Text(text) => {
+            if mods.ctrl {
+                let char = base.or_else(|| text.chars().next())?;
+                let value = match char {
+                    'a'..='z' | 'A'..='Z' => char.to_ascii_uppercase() as u8 & 31,
+                    ' ' | '@' | '2' => 0,
+                    '[' | '3' => 27,
+                    '\\' | '4' => 28,
+                    ']' | '5' => 29,
+                    '^' | '6' => 30,
+                    '_' | '7' => 31,
+                    '?' | '8' => 127,
+                    c if c.is_ascii_control() => c as u8,
+                    _ => return None,
+                };
+                return Some(if mods.alt {
+                    vec![27, value]
+                } else {
+                    vec![value]
+                });
+            }
+            return Some(text.as_bytes().to_vec());
+        }
+        Key::Enter => "\r",
+        Key::Tab if mods.shift => "\x1b[Z",
+        Key::Tab => "\t",
+        Key::Escape => "\x1b",
+        Key::Backspace if mods.ctrl => "\x08",
+        Key::Backspace => "\x7f",
+        Key::Function(1..=4) => {
+            let Key::Function(f) = event.key else {
+                unreachable!()
+            };
+            let letter = char::from(b'P' + f - 1);
+            return Some(
+                if modifier == 1 {
+                    format!("\x1bO{letter}")
+                } else {
+                    format!("\x1b[1;{modifier}{letter}")
+                }
+                .into_bytes(),
+            );
+        }
+        Key::Delete | Key::Insert | Key::PageUp | Key::PageDown | Key::Function(5..=12) => {
+            let number = match event.key {
+                Key::Delete => 3,
+                Key::Insert => 2,
+                Key::PageUp => 5,
+                Key::PageDown => 6,
+                Key::Function(f) => [15, 17, 18, 19, 20, 21, 23, 24][(f - 5) as usize],
+                _ => unreachable!(),
+            };
+            return Some(
+                if modifier == 1 {
+                    format!("\x1b[{number}~")
+                } else {
+                    format!("\x1b[{number};{modifier}~")
+                }
+                .into_bytes(),
+            );
+        }
+        _ => return None,
+    };
+    let mut bytes = Vec::new();
+    if mods.alt {
+        bytes.push(27);
+    }
+    bytes.extend(code.bytes());
+    Some(bytes)
+}
+
+fn mouse_drag(s: &mut State, id: &str, row: u16, col: u16, phase: Phase) -> bool {
+    let behavior = s.frames.get(id).map(|frame| frame.mouse);
+    match (phase, behavior) {
+        (_, None | Some(vt100::MouseProtocolMode::None)) => false,
+        (Phase::Down, _) => send_mouse(s, id, 0, row, col, false),
+        (
+            Phase::Move,
+            Some(vt100::MouseProtocolMode::ButtonMotion | vt100::MouseProtocolMode::AnyMotion),
+        ) => send_mouse(s, id, 32, row, col, false),
+        (Phase::Up, Some(vt100::MouseProtocolMode::Press)) => true,
+        (Phase::Up, _) => send_mouse(s, id, 0, row, col, true),
+        _ => true,
+    }
+}
+
+fn send_mouse(s: &mut State, id: &str, button: u8, row: u16, col: u16, release: bool) -> bool {
+    let Some(frame) = s.frames.get(id) else {
+        return false;
+    };
+    if frame.mouse == vt100::MouseProtocolMode::None || frame.scroll != 0 {
+        return false;
+    }
+    let row = row
+        .min(frame.rows.len().saturating_sub(1) as u16)
+        .saturating_add(1);
+    let col = col.min(frame.cols.saturating_sub(1)).saturating_add(1);
+    let bytes = match frame.mouse_encoding {
+        vt100::MouseProtocolEncoding::Sgr => format!(
+            "\x1b[<{button};{col};{row}{}",
+            if release { 'm' } else { 'M' }
+        )
+        .into_bytes(),
+        _ if row <= 223 && col <= 223 => vec![
+            27,
+            b'[',
+            b'M',
+            32 + if release { 3 } else { button },
+            32 + col as u8,
+            32 + row as u8,
+        ],
+        _ => return true,
+    };
+    send(s, id, bytes);
+    true
+}
+
+pub(super) fn ime(s: &mut State, event: &Ime, tx: &mut Tx) -> bool {
+    if s.view != View::Terminal || s.dialog.is_some() || tx.text_focused() {
+        return false;
+    }
+    if let Ime::Commit(text) = event
+        && let Some(id) = s.focused()
+    {
+        send(s, &id, text.as_bytes().to_vec());
+        return true;
+    }
+    false
+}
+
+pub(super) fn session_menu(s: &mut State, id: &str, tx: &mut Tx) {
+    let Some(session) = s
+        .data
+        .sessions
+        .iter()
+        .find(|session| session.id == id)
+        .cloned()
+    else {
+        return;
+    };
+    let mut entries = vec![
+        ("open", "Open"),
+        ("info", "Session details"),
+        ("copy", "Copy terminal"),
+        ("find", "Find in terminal"),
+        ("pin", if session.pinned { "Unpin" } else { "Pin" }),
+        ("zoom-in", "Increase pane text"),
+        ("zoom-out", "Decrease pane text"),
+    ];
+    if session.status == "running" {
+        entries.push(("stop", "Stop session"));
+    } else if session.archived {
+        entries.push(("restore", "Restore session"));
+    } else {
+        entries.extend([
+            ("restart", "Restart session"),
+            ("archive", "Archive session"),
+        ]);
+        if agent::is_provider(&session.preset) || session.native_provider.is_some() {
+            entries.push(("resume", "Resume exact conversation"));
+        }
+    }
+    if agent::is_provider(&session.preset) || session.native_provider.is_some() {
+        entries.push(("new-task", "Create task from session"));
+        entries.push(("link", "Link to task…"));
+        if session.task_id.is_some() {
+            entries.push(("unlink", "Unlink from task"));
+        }
+    }
+    let menu = PopupMenu::picker(entries, "");
+    tx.popup_menu(
+        menu,
+        format!("terminal-{id}"),
+        move |s: &mut State, action, tx| {
+            let id = session.id.clone();
+            match action {
+                Some("open") => s.show_session(id),
+                Some("info") => {
+                    s.dialog = Some(Dialog::new(
+                        Form::Session(id),
+                        &[
+                            &session.title,
+                            &session.notes,
+                            &session.next_action,
+                            session.native_id.as_deref().unwrap_or(""),
+                        ],
+                    ))
+                }
+                Some("copy") => copy_selection(s, &id, tx),
+                Some("find") => s.dialog = Some(Dialog::new(Form::Find(id), &[""])),
+                Some("zoom-in") => *s.pane_zoom.entry(id).or_default() += 1.0,
+                Some("zoom-out") => *s.pane_zoom.entry(id).or_default() -= 1.0,
+                Some("pin") => s.change(move |core| core.store.pin_session(&id, !session.pinned)),
+                Some("stop") => s.dialog = Some(Dialog::new(Form::Stop(id), &[])),
+                Some("restart") => s.dialog = Some(Dialog::new(Form::Restart(id, false), &[""])),
+                Some("resume") => s.dialog = Some(Dialog::new(Form::Restart(id, true), &["", ""])),
+                Some("archive" | "restore") => {
+                    s.change(move |core| core.store.archive_session(&id, !session.archived))
+                }
+                Some("new-task") => super::panels::task_from_session(s, &session),
+                Some("link") => s.dialog = Some(Dialog::new(Form::Link(id), &[""])),
+                Some("unlink") => s.change(move |core| core.store.link_session(&id, None)),
+                _ => {}
+            }
+        },
+    );
+}

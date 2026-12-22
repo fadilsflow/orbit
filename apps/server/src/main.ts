@@ -29,6 +29,10 @@ const program = Effect.gen(function* () {
     Effect.sync(() => openLocalStore(join(dataDir, "local.sqlite"))),
     (store) => Effect.sync(store.close),
   );
+  yield* Effect.acquireRelease(
+    Effect.sync(() => store.claimRuntime(process.pid)),
+    (release) => Effect.sync(release),
+  );
   yield* Effect.sync(store.finishInterrupted);
   const terminals = yield* Effect.acquireRelease(
     Effect.sync(() => createTerminalManager(store, port)),
