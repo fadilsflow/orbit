@@ -4,7 +4,7 @@
 
 - **Unit & contract tests (`vp test run` via `vite-plus/test`):** `packages/contracts` schemas, `computeProjectMetrics` (`N/A` on zero denominator), fail-closed RBAC registry, `packages/shared` helpers, and `apps/server` `node:sqlite` migrations & persistence.
 - **Integration tests (real databases & HTTP/WS):** `apps/server` Effect HTTP/WS handlers + temp `node:sqlite`, `node-pty` lifecycle tests, `apps/api` Effect HTTP handlers + real PostgreSQL (`@effect/sql-pg`), outbox/idempotency/conflict tests, SSRF guard tests.
-- **E2E tests (Playwright, web & Electron):** Projects → Sessions sidebar, split terminal resize/focus/maximize/close, theme/focus/accessibility (axe), real PTY I/O/resize, Git status/diff/worktrees, project switching, reconnect/restore, task Kanban & session links, tenant/project isolation, IPC & security boundary checks.
+- **E2E tests (Playwright, web & Electron):** Projects → Sessions sidebar, split terminal resize/focus/maximize/close, theme/focus/accessibility (axe), real PTY I/O/resize, Git status/diff/optional worktrees, project switching, reconnect/restore, Tasks list/Kanban/sheet/filters/multi-session links, exact native resume failure handling, tenant/project isolation, IPC & security boundary checks.
 - **Live CLI smoke tests (opt-in):** running installed official CLIs (`claude`, `codex`, `opencode`) inside real PTY splits against disposable temporary directories.
 
 ## Performance targets (to measure, not yet claimed)

@@ -94,6 +94,22 @@ export function useWorkspace(onError: (message: string) => void) {
 
   useEffect(() => {
     const value = terminalTransport(setConnection, onError, (frame) => {
+      if (frame.type === "agent-activity") {
+        // A parallel HTTP poll may have captured the state before this event.
+        version.current++;
+        setState(
+          (old) =>
+            old && {
+              ...old,
+              sessions: old.sessions.map((session) =>
+                session.id === frame.sessionId
+                  ? { ...session, detectedAgent: frame.agent, agentActivity: frame.activity }
+                  : session,
+              ),
+            },
+        );
+        return;
+      }
       if (frame.closePane) {
         detachPanes(new Set([frame.sessionId]));
         previousSessions.current = previousSessions.current.map((session) =>
@@ -110,6 +126,9 @@ export function useWorkspace(onError: (message: string) => void) {
                       ...session,
                       status: frame.status,
                       exitCode: frame.exitCode,
+                      ...((frame.status === "exited" || frame.status === "error") && {
+                        agentActivity: null,
+                      }),
                       ...(frame.title ? { title: frame.title, titleMode: "prompt" as const } : {}),
                       error: frame.status === "running" ? null : session.error,
                     }

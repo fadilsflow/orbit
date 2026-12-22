@@ -14,7 +14,7 @@ it.skipIf(process.platform === "win32")(
     const dir = await realpath(await mkdtemp(join(tmpdir(), "orbit-pty-")));
     const db = join(dir, "test.sqlite");
     const store = openLocalStore(db);
-    const terminals = createTerminalManager(store);
+    const terminals = createTerminalManager(store, 4170, false);
     try {
       const now = new Date().toISOString();
       store.upsertProject({ id: "p", name: "Fixture", repoPath: dir, createdAt: now });
@@ -61,6 +61,23 @@ it.skipIf(process.platform === "win32")(
           )
           .join("");
       terminals.frame(send, { type: "attach", sessionId: "s" });
+      const agentEvents: TerminalServerFrame[] = [];
+      terminals.subscribeActivity((frame) => agentEvents.push(frame));
+      terminals.frame(send, {
+        type: "input",
+        sessionId: "s",
+        data: "printf '\\033]75'; sleep .1; printf '01;state=working:app=antigravity\\007'; printf '\\033]7501;state=done:id=child:app=antigravity\\007'\r",
+      });
+      await expect.poll(() => terminals.activity("s")).toBe("working");
+      expect(agentEvents).toEqual([
+        { type: "agent-activity", sessionId: "s", agent: "antigravity", activity: "working" },
+      ]);
+      terminals.frame(send, {
+        type: "input",
+        sessionId: "s",
+        data: "printf '\\033]7501;state=done:app=antigravity\\033\\134'\r",
+      });
+      await expect.poll(() => terminals.activity("s")).toBe("done");
       terminals.frame(send, { type: "resize", sessionId: "s", rows: 29, cols: 95 });
       terminals.frame(send, {
         type: "input",
@@ -68,6 +85,9 @@ it.skipIf(process.platform === "win32")(
         data: "stty size; printf 'ORBIT_%s\\n' PTY; sleep 40 & printf 'child=%s\\n' $!\r",
       });
       await expect.poll(content).toContain("29 95");
+      expect(frames).toEqual(
+        expect.arrayContaining([expect.objectContaining({ type: "geometry", cols: 95, rows: 29 })]),
+      );
       await expect.poll(content).toContain("ORBIT_PTY");
       const getChild = () => Number(/child=(\d+)/.exec(content())?.[1] ?? 0);
       await expect.poll(getChild).toBeGreaterThan(1);
@@ -76,6 +96,7 @@ it.skipIf(process.platform === "win32")(
       frames.length = 0;
       terminals.frame(send, { type: "attach", sessionId: "s" });
       await expect.poll(content).toContain("ORBIT_PTY");
+      expect(frames[0]).toMatchObject({ type: "snapshot", size: { cols: 95, rows: 29 } });
       terminals.frame(send, { type: "detach", sessionId: "s" });
       const slow: TerminalServerFrame[] = [];
       const receive = (frame: TerminalServerFrame) => {

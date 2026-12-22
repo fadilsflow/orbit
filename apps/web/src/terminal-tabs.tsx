@@ -13,6 +13,8 @@ import {
   sessionPreset,
   presetName,
   StatusDot,
+  activeAgentActivity,
+  AgentActivityIndicator,
 } from "./chrome.tsx";
 import { TitleEditor } from "./title-editor.tsx";
 
@@ -58,6 +60,7 @@ export function TerminalTabs({
       ?.querySelector('[aria-selected="true"]')
       ?.scrollIntoView({ inline: "nearest", block: "nearest" });
   }, [active]);
+  const sessionById = new Map(sessions.map((session) => [session.id, session]));
   return (
     <div
       className="terminal-tabs"
@@ -74,13 +77,19 @@ export function TerminalTabs({
       <div className="terminal-tab-strip" role="tablist" aria-label="Terminal tabs" ref={strip}>
         {tabs.map((tab, index) => {
           const leaves = panes(tab.root);
-          const session = sessions.find((item) => item.id === leaves[0]?.sessionId);
-          if (!session) return null;
+          const members = leaves.map(({ sessionId }) => sessionById.get(sessionId));
+          const first = members[0];
+          if (!first) return null;
+          const session =
+            tab.customTitle || first.titleMode === "manual"
+              ? first
+              : (members.find((item) => item?.titleMode === "prompt") ?? first);
           const legacyTitle =
             !tab.customTitle &&
             session.titleMode === "prompt" &&
-            tab.title === presetName[session.preset];
+            tab.title === presetName[first.preset];
           const title = legacyTitle ? session.title : (tab.title ?? session.title);
+          const activity = activeAgentActivity(members);
           return (
             <ContextMenu.Root key={tab.id}>
               <ContextMenu.Trigger
@@ -192,6 +201,7 @@ export function TerminalTabs({
                       }
                     }}
                   >
+                    {activity && <AgentActivityIndicator activity={activity} />}
                     <PresetIcon preset={sessionPreset(session)} />
                     <span>{title}</span>
                     {leaves.length > 1 && (

@@ -3,11 +3,11 @@ import { ContextMenu } from "@base-ui/react/context-menu";
 import { Dialog } from "@base-ui/react/dialog";
 import { Menu } from "@base-ui/react/menu";
 import { presetLabels, type LocalSession } from "@orbit/contracts/ade";
-import type { TerminalPreset } from "@orbit/contracts/domain";
+import type { AgentActivity, TerminalPreset } from "@orbit/contracts/domain";
 import { Button } from "@orbit/ui/button";
-import { Command, MoreHorizontal, X } from "lucide-react";
-import type { FormEvent, KeyboardEvent, ReactNode } from "react";
-import { useState } from "react";
+import { Check, CircleAlert, Command, MoreHorizontal, Pause, X } from "lucide-react";
+import type { FormEvent, KeyboardEvent, ReactNode, RefObject } from "react";
+import { useRef, useState } from "react";
 import antigravityIcon from "./agent-icons/antigravity.png";
 import { agentMarks } from "./agent-icons/marks.ts";
 
@@ -44,6 +44,48 @@ export function StatusDot({
 }
 export const isLive = (session: LocalSession) =>
   session.status === "running" || session.status === "idle";
+
+const activityLabel: Record<AgentActivity, string> = {
+  working: "Agent working",
+  waiting: "Agent waiting for input",
+  done: "Agent turn finished",
+  error: "Agent turn failed",
+};
+
+export function activeAgentActivity(sessions: ReadonlyArray<LocalSession | undefined>) {
+  const activity = sessions
+    .filter((session) => session && isLive(session))
+    .map((session) => session?.agentActivity);
+  return activity.includes("working")
+    ? "working"
+    : activity.includes("waiting")
+      ? "waiting"
+      : undefined;
+}
+
+export function AgentActivityIndicator({ activity }: { activity: AgentActivity }) {
+  const label = activityLabel[activity];
+  const Icon = activity === "done" ? Check : activity === "waiting" ? Pause : CircleAlert;
+  return (
+    <span
+      className="agent-activity"
+      data-agent-activity={activity}
+      title={label}
+      role="img"
+      aria-label={label}
+    >
+      {activity !== "working" && <Icon aria-hidden="true" />}
+    </span>
+  );
+}
+
+export function SessionStatus({ session }: { session: LocalSession }) {
+  return session.agentActivity && isLive(session) ? (
+    <AgentActivityIndicator activity={session.agentActivity} />
+  ) : (
+    <StatusDot status={session.status} />
+  );
+}
 
 export function IconButton({
   label,
@@ -174,12 +216,14 @@ export function Modal({
   onClose,
   children,
   className = "",
+  initialFocus,
 }: {
   title: string;
   description?: string;
   onClose: () => void;
   children: ReactNode;
   className?: string;
+  initialFocus?: RefObject<HTMLElement | null>;
 }) {
   return (
     <Dialog.Root
@@ -190,7 +234,7 @@ export function Modal({
     >
       <Dialog.Portal>
         <Dialog.Backdrop className="modal-backdrop" />
-        <Dialog.Popup className={"modal " + className}>
+        <Dialog.Popup className={"modal " + className} {...(initialFocus ? { initialFocus } : {})}>
           <div className="modal-title">
             <Dialog.Title>{title}</Dialog.Title>
             <Dialog.Close className="row-menu-button" aria-label="Close dialog">
@@ -213,6 +257,7 @@ export function FormModal({
   onSubmit,
   onClose,
   destructive,
+  focusSubmit,
 }: {
   title: string;
   description?: string;
@@ -221,9 +266,11 @@ export function FormModal({
   onSubmit: (data: FormData) => Promise<unknown>;
   onClose: () => void;
   destructive?: boolean;
+  focusSubmit?: boolean;
 }) {
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
+  const submitRef = useRef<HTMLButtonElement>(null);
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     setPending(true);
@@ -240,6 +287,7 @@ export function FormModal({
         if (!pending) onClose();
       }}
       {...(description ? { description } : {})}
+      {...(focusSubmit ? { initialFocus: submitRef } : {})}
     >
       <form onSubmit={submit} className="modal-form">
         {children}
@@ -253,6 +301,7 @@ export function FormModal({
             Cancel
           </Button>
           <Button
+            ref={submitRef}
             type="submit"
             className={destructive ? "danger-button" : "primary"}
             disabled={pending}

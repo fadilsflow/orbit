@@ -74,6 +74,7 @@ export function workspacePalette({
       id: "settings",
       group: "Workspace",
       label: "Open Settings",
+      keys: keys("settings"),
       icon: <Settings2 />,
       run: openSettings,
     },

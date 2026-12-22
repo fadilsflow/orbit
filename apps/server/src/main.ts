@@ -10,6 +10,7 @@ import { HttpRouter } from "effect/http";
 import { parsePort } from "@orbit/shared/env";
 import { makeRoutes } from "./http.ts";
 import { openLocalStore } from "./storage.ts";
+import { createTaskService } from "./tasks.ts";
 import { createTerminalManager } from "./terminals.ts";
 import { createWorkspace } from "./workspace.ts";
 
@@ -33,11 +34,14 @@ const program = Effect.gen(function* () {
     Effect.sync(() => createTerminalManager(store, port)),
     (manager) => Effect.promise(manager.close),
   );
+  const workspace = createWorkspace(store, terminals, dataDir);
+  const taskService = createTaskService(store, workspace, terminals);
   const routes = makeRoutes(
-    createWorkspace(store, terminals, dataDir),
+    workspace,
     terminals,
     new Set([String(port), String(webPort)]),
     webDir,
+    taskService,
   );
   const platform = NodeHttpServer.layer(
     () => createServer({ requestTimeout: 15000, headersTimeout: 6000 }),

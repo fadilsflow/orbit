@@ -1,5 +1,12 @@
 import * as Schema from "effect/Schema";
-import { SplitLayoutNode, TerminalResume, TerminalSession } from "./domain.ts";
+import {
+  AgentActivity,
+  SplitLayoutNode,
+  TerminalAgent,
+  TerminalResume,
+  TerminalSession,
+} from "./domain.ts";
+export { TerminalAgent } from "./domain.ts";
 
 export const projectIcons = [
   "folder",
@@ -36,13 +43,19 @@ export const ProjectPatch = Schema.Struct({
   archived: Schema.optional(Schema.Boolean),
   position: Schema.optional(Schema.Number),
 });
-export const TerminalAgent = Schema.Literals(["codex", "antigravity", "claude", "opencode"]);
-export type TerminalAgent = typeof TerminalAgent.Type;
+export const NativeSessionSource = Schema.Literals(["assigned", "detected", "manual"]);
+export type NativeSessionSource = typeof NativeSessionSource.Type;
 
 export const LocalSession = Schema.Struct({
   ...TerminalSession.fields,
   detectedAgent: Schema.optional(TerminalAgent),
+  agentActivity: Schema.optional(Schema.NullOr(AgentActivity)),
   resume: Schema.optional(TerminalResume),
+  isAgentSession: Schema.optional(Schema.Boolean),
+  archived: Schema.optional(Schema.Boolean),
+  lastUsedAt: Schema.optional(Schema.String),
+  nativeSessionId: Schema.optional(Schema.NullOr(Schema.String)),
+  nativeSessionSource: Schema.optional(Schema.NullOr(NativeSessionSource)),
   pinned: Schema.Boolean,
   position: Schema.Number,
   notes: Schema.String,
@@ -52,10 +65,14 @@ export const LocalSession = Schema.Struct({
   titleMode: Schema.optional(Schema.Literals(["default", "manual", "prompt"])),
 });
 export type LocalSession = typeof LocalSession.Type;
-export const PromptTitle = Schema.Struct({
+export const TerminalHookEvent = Schema.Struct({
   sessionId: Schema.String,
   token: Schema.String,
-  title: Schema.String,
+  title: Schema.optional(Schema.String),
+  activity: Schema.optional(Schema.NullOr(AgentActivity)),
+  provider: Schema.optional(Schema.Literals(["claude", "antigravity"])),
+  cwd: Schema.optional(Schema.String),
+  nativeSessionId: Schema.optional(Schema.String),
 });
 export const SessionPatch = Schema.Struct({
   title: Schema.optional(Schema.String),
@@ -64,6 +81,9 @@ export const SessionPatch = Schema.Struct({
   linkedTaskId: Schema.optional(Schema.NullOr(Schema.String)),
   notes: Schema.optional(Schema.String),
   nextAction: Schema.optional(Schema.String),
+  archived: Schema.optional(Schema.Boolean),
+  nativeSessionId: Schema.optional(Schema.NullOr(Schema.String)),
+  lastUsedAt: Schema.optional(Schema.String),
 });
 export const Worktree = Schema.Struct({
   path: Schema.String,
@@ -165,6 +185,7 @@ export const shortcutDefaults = {
   renameTab: "Mod+R",
   sidebar: "Mod+B",
   git: "Mod+Shift+G",
+  settings: "Mod+,",
 } as const;
 export type ShortcutAction = keyof typeof shortcutDefaults;
 export const Preferences = Schema.Struct({
@@ -193,8 +214,8 @@ export type Preferences = typeof Preferences.Type;
 export const defaultPreferences: Preferences = {
   theme: "light",
   fontFamily: "JetBrains Mono, Menlo, monospace",
-  fontSize: 14,
-  lineHeight: 1.55,
+  fontSize: 15,
+  lineHeight: 1,
   scrollback: 5000,
   webgl: true,
   sidebarWidth: 288,

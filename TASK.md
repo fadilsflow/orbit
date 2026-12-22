@@ -28,18 +28,33 @@ Unchecked items are unverified. Work in vertical slices; keep `vp run check`, `v
 - [x] Verify Command+R tab rename in Chromium and Electron, and collapse the pane after shell exit or EOF while retaining history.
 - [x] Verify project label editing and Icon, Emoji, GitHub avatar, and Letters options in Chromium.
 - [x] Verify local prompt-title hooks using provider event payloads, including manual name precedence.
+- [x] Verify the first prompt titles a real Codex CLI session in Chromium from both the preset and an existing shell, without manual hook setup. Verify Antigravity registers its naming hook when launched and preserves existing hooks.
+- [x] Verify Claude Code started from a shell titles its pane before a model response, and Antigravity accepts its native hook payload with stdin left open. Verify split resize and alternate-screen replay in Chromium at device pixel ratio 2.
+- [x] Verify compact terminal typography and continuous block glyphs at desktop and narrow widths in Chromium. In Chromium and Electron, add a fourth live split, drag the divider, reload, and verify pane zoom, terminal tab zoom, and global zoom from the sidebar.
+- [x] Verify agent activity indicators in Chromium with a live Codex turn and cancellation, a live Antigravity CLI receiving native hook fixtures, and Claude Code waiting for sign-in. Verify OSC activity and child-event isolation in PTY tests.
 - [x] Reattach on renderer reload and replay persisted scrollback after a server restart. Restart sessions in their original worktree.
 - [x] Verify the workspace in Chromium at desktop and narrow widths, including the built app. Verify Electron's isolated preload bridge.
 - [x] Match the Orbit prototype's sidebar-first workspace, colors, and icons. Verify Terminal, Control Center, and Settings navigation, sidebar resizing, and the narrow layout in Chromium.
 
-> Note: Custom Chat UI and structured provider SDK adapters (Codex App Server JSON-RPC / Claude Agent SDK) are **intentionally removed from scope**. Users run official provider CLIs (`claude`, `codex`, `opencode`, etc.) directly inside Orbit's PTY terminals.
+> Note: Structured agent chat UI is **deferred to a future release**, and structured provider SDK adapters (Codex App Server JSON-RPC / Claude Agent SDK) are **intentionally out of scope**. Users run official provider CLIs (`claude`, `codex`, `antigravity`, `opencode`) directly inside Orbit's PTY terminals as first-class **Agent Sessions**.
+
+## Phase 01B — Tasks & First-Class Agent Session Integration
+
+- [x] Reconcile planning, architecture, database, API, runtime, design system, and ADR docs with first-class Agent Sessions, optional worktrees, independent task/session lifecycles, and exact native resume.
+- [x] Add pure `@orbit/contracts` schemas for Tasks, custom workflow states, checklists, notes, activity, provider capabilities, and first-class Agent Session fields.
+- [x] Add additive SQLite migration (v10) preserving existing projects, sessions, layouts, snapshots, commands, and preferences.
+- [x] Verify native resume and initial context injection flags per supported provider (`codex`, `claude`, `antigravity`, `opencode`); persist `native_session_id` and reject silent new-conversation fallback.
+- [x] Implement REST endpoints for tasks, workflow states, checklists, notes, task-to-session launch/link/unlink, session stop/resume/archive/open, create-task-from-session, and provider capability checks.
+- [x] Build the Tasks workspace UI faithfully matching `docs/orbit/RAXZA-Orbit-Tasks-v6.html` (project selector, nested filters + search left of List/Board, custom workflow states, Markdown task creation, wide two-column detail sheet, prev/next & expand, inline editing, acceptance criteria, blocker, next action, collapsible activity/notes, contextual actions, no counts/saved views/extra tabs/dashboard cards).
+- [x] Integrate single-record Agent Sessions across Tasks, existing project sidebar, and session history (Start Task, New Session, Link Existing, Continue Last, Open, Resume, Rename, Stop, Unlink, Archive, History, Create Task from Session, concurrent-cwd warning, no auto-Done on exit).
+- [x] Verify with `vp run check`, `vp test run`, `vp run build`, migration tests, integration tests, live HTTP checks, and headless Chromium visual comparison against `docs/orbit/RAXZA-Orbit-Tasks-v6.html`.
 
 ## Phase 02 — Central Control Plane (`@orbit/api` — 100% Effect + PostgreSQL)
 
 - [ ] `@effect/sql-pg` connection, migrations, and repository services
 - [ ] Authentication & session management (desktop PKCE/system browser + web secure cookies)
 - [ ] Workspaces, members, RBAC enforcement middleware, and project policies
-- [ ] Central project mapping, tasks (list/Kanban with `@dnd-kit`, checklist, assignment, deadline)
+- [ ] Central project mapping, synced task metadata, and conflict handling
 - [ ] Session-task links & transactional metadata-only outbox sync from `@orbit/server`
 - [ ] WebSocket live updates
 

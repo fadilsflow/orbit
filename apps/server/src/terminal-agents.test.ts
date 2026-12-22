@@ -8,6 +8,7 @@ it("recognizes foreground agents through launchers and ignores jobs outside Orbi
     100 1 100 104 /bin/zsh
     104 100 104 104 node
     105 104 104 104 /opt/bin/codex
+    107 105 107 0 /opt/bin/codex
     106 105 104 104 /opt/bin/agy
     110 1 110 111 /bin/zsh
     111 110 111 111 /Users/test/.local/bin/agy
@@ -17,8 +18,8 @@ it("recognizes foreground agents through launchers and ignores jobs outside Orbi
     130 1 130 130 /opt/bin/opencode
   `;
   expect([...foregroundAgents(processes, new Set([100, 110, 120]))]).toEqual([
-    [100, "codex"],
-    [110, "antigravity"],
+    [100, { agent: "codex", pid: 105, writers: [105, 107] }],
+    [110, { agent: "antigravity", pid: 111, writers: [111] }],
   ]);
 });
 

@@ -3,6 +3,7 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import "@orbit/ui/styles.css";
 import "@xterm/xterm/css/xterm.css";
+import "./fonts/terminal.css";
 import "./workspace.css";
 import { App } from "./App.tsx";
 

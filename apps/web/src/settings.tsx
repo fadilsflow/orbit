@@ -41,6 +41,7 @@ const shortcutNames: Record<ShortcutAction, string> = {
   workspaceForward: "Next workspace in history",
   sidebar: "Toggle sidebar",
   git: "Toggle source control",
+  settings: "Open settings",
 };
 export function SettingsNavigation({
   section,
@@ -102,16 +103,21 @@ function PromptTitleSetup({
     : preset === "claude"
       ? "~/.claude/settings.json"
       : "~/.codex/hooks.json";
-  const handler = { type: "command", command, timeout: 5 };
+  const handler = {
+    type: "command",
+    command: preset === "codex" ? command : command + " " + preset,
+    timeout: 5,
+  };
   const config = nativeAntigravity
-    ? { "orbit-prompt-title": { PreInvocation: [handler] } }
+    ? { "orbit-prompt-title": { PreInvocation: [handler], PostInvocation: [handler] } }
     : { hooks: { UserPromptSubmit: [{ hooks: [handler] }] } };
   return (
     <details className="settings-card prompt-title-setup">
       <summary>Automatic session titles</summary>
       <p>
-        Use the first submitted prompt as the Orbit title. Merge this hook into <code>{file}</code>{" "}
-        and restart the agent.
+        Orbit titles an unnamed session from its first prompt. Use this hook for custom launches
+        that do not pick up automatic titles. Merge it into <code>{file}</code> and restart the
+        agent.
       </p>
       {preset === "codex" && (
         <p>
@@ -264,7 +270,7 @@ export function Settings({
                 </div>
                 <label className="checkbox-row">
                   <input type="checkbox" name="webgl" defaultChecked={preferences.webgl} /> Enable
-                  WebGL acceleration
+                  WebGL for single-pane tabs
                 </label>
               </div>
               <Button className="primary" type="submit" disabled={busy}>

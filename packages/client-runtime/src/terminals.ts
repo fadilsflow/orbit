@@ -9,7 +9,7 @@ const encoder = new TextEncoder();
 export function terminalTransport(
   onState: (state: ConnectionState) => void,
   onError: (message: string) => void,
-  onStatus: (frame: Extract<TerminalServerFrame, { type: "status" }>) => void,
+  onStatus: (frame: Extract<TerminalServerFrame, { type: "status" | "agent-activity" }>) => void,
 ) {
   const listeners = new Map<string, Set<Listener>>();
   const dimensions = new Map<string, Extract<TerminalClientFrame, { type: "resize" }>>();
@@ -59,7 +59,7 @@ export function terminalTransport(
         onError(frame.message);
         return;
       }
-      if (frame.type === "status") onStatus(frame);
+      if (frame.type === "status" || frame.type === "agent-activity") onStatus(frame);
       for (const listener of listeners.get(frame.sessionId) ?? []) {
         listener(frame, (sequence) => {
           if (socket === current) send({ type: "ack", sessionId: frame.sessionId, sequence });

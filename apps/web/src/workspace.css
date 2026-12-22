@@ -16,6 +16,11 @@
   --brand-bg: #22252c;
   --brand-ink: #fff;
   --search-bg: #ececef;
+  --search-border: #e2e4e8;
+  --sidebar-nav-text: #595d66;
+  --sidebar-nav-icon: #858a94;
+  --sidebar-nav-hover-bg: #eceef1;
+  --sidebar-nav-active-bg: #e7e8eb;
   --settings-bg: #fafafb;
   --context-bg: #f2f4f8;
   --shadow: #25293723;
@@ -40,6 +45,11 @@
   --brand-bg: #0078d4;
   --brand-ink: #ffffff;
   --search-bg: #212121;
+  --search-border: #212121;
+  --sidebar-nav-text: #848484;
+  --sidebar-nav-icon: #525252;
+  --sidebar-nav-hover-bg: #252525;
+  --sidebar-nav-active-bg: #343434;
   --settings-bg: #181818;
   --context-bg: #252526;
   --shadow: #00000080;
@@ -55,6 +65,9 @@ body,
 }
 body {
   font-size: 14px;
+}
+html {
+  zoom: var(--orbit-page-zoom, 1);
 }
 button,
 select,
@@ -114,8 +127,7 @@ textarea {
   background: var(--selected);
 }
 .orbit-app {
-  height: 100%;
-  height: 100dvh;
+  height: calc(100dvh / var(--orbit-page-zoom, 1));
   position: relative;
   display: flex;
 }
@@ -207,7 +219,10 @@ textarea {
   display: flex;
   gap: 6px;
   align-items: center;
-  flex: 0 0 38px;
+  flex: 0 0 auto;
+  min-height: 38px;
+  min-width: 0;
+  overflow: hidden;
   padding: 0 10px 0 12px;
 }
 .sidebar-brand strong {
@@ -215,10 +230,15 @@ textarea {
   font-weight: 400;
   letter-spacing: -0.015em;
   line-height: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .sidebar-brand .icon-button {
   width: 26px;
   height: 26px;
+  flex: none;
   color: var(--color-muted);
 }
 .sidebar-brand .icon-button svg {
@@ -236,10 +256,10 @@ textarea {
   align-items: center;
   gap: 8px;
   padding: 6px 8px;
-  border-radius: 6px;
-  border: 1px solid var(--color-border);
+  border-radius: 8px;
+  border: 1px solid var(--search-border);
   background: var(--search-bg);
-  color: var(--color-muted);
+  color: var(--sidebar-nav-text);
   font-size: 13px;
   font-weight: 500;
   letter-spacing: -0.015em;
@@ -250,13 +270,19 @@ textarea {
     border-color 0.12s;
 }
 .sidebar-command-search button:hover {
-  background: var(--color-surface-elevated);
+  background: var(--sidebar-nav-hover-bg);
+  border-color: var(--sidebar-nav-hover-bg);
   color: var(--color-foreground);
 }
 .sidebar-command-search button svg {
   width: 16px;
   height: 16px;
   flex: none;
+  color: var(--sidebar-nav-icon);
+  transition: color 0.12s;
+}
+.sidebar-command-search button:hover svg {
+  color: var(--color-foreground);
 }
 .sidebar-command-search button span {
   flex: 1;
@@ -273,24 +299,35 @@ textarea {
   gap: 8px;
   min-height: 32px;
   padding: 6px 8px;
-  border-radius: 6px;
-  color: var(--color-muted);
+  border-radius: 8px;
+  color: var(--sidebar-nav-text);
   font-size: 13px;
   font-weight: 500;
   letter-spacing: -0.015em;
   text-align: left;
+  transition:
+    background 0.12s,
+    color 0.12s;
 }
 .sidebar-navigation button svg {
   width: 16px;
   height: 16px;
   flex: none;
+  color: var(--sidebar-nav-icon);
+  transition: color 0.12s;
 }
 .sidebar-navigation button:hover {
-  background: var(--color-surface-elevated);
+  background: var(--sidebar-nav-hover-bg);
+  color: var(--color-foreground);
+}
+.sidebar-navigation button:hover svg {
   color: var(--color-foreground);
 }
 .sidebar-navigation [aria-current] {
-  background: var(--color-surface-elevated);
+  background: var(--sidebar-nav-active-bg);
+  color: var(--color-foreground);
+}
+.sidebar-navigation [aria-current] svg {
   color: var(--color-foreground);
 }
 .orbit-app[data-sidebar-collapsed="true"]:not([data-mobile-sidebar="true"]) > .workspace-sidebar {
@@ -694,6 +731,47 @@ textarea {
 .session-row .row-tag + .status-dot {
   margin-left: 0;
 }
+.agent-activity {
+  display: inline-grid;
+  place-items: center;
+  width: 12px;
+  height: 12px;
+  color: var(--color-muted);
+  flex: none;
+}
+.agent-activity svg {
+  width: 12px;
+  height: 12px;
+}
+.agent-activity[data-agent-activity="working"] {
+  border: 1.5px solid color-mix(in srgb, var(--color-warning) 32%, transparent);
+  border-right-color: var(--color-warning);
+  border-bottom-color: var(--color-warning);
+  border-radius: 50%;
+  animation: agent-spin 850ms linear infinite;
+}
+.agent-activity[data-agent-activity="waiting"] {
+  color: var(--color-warning);
+}
+.agent-activity[data-agent-activity="error"] {
+  color: var(--color-danger);
+}
+.session-row .agent-activity {
+  margin-left: auto;
+}
+.session-row .row-tag + .agent-activity {
+  margin-left: 0;
+}
+@keyframes agent-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .agent-activity[data-agent-activity="working"] {
+    animation: none;
+  }
+}
 .preset-icon.preset-claude {
   color: var(--color-warning);
 }
@@ -1054,11 +1132,12 @@ textarea {
 }
 .xterm-mount {
   position: absolute;
-  inset: 8px 10px 6px 12px;
+  inset: 9px 12px 8px;
   overflow: hidden;
 }
 .xterm-mount .xterm {
   height: 100%;
+  font-variant-ligatures: none;
 }
 .terminal-notice,
 .terminal-exit {
@@ -2337,6 +2416,42 @@ input.terminal-title-input {
   background: var(--color-success);
   opacity: 1;
 }
+.orbit-app[data-mac-titlebar="true"] .sidebar-brand,
+.orbit-app[data-mac-titlebar="true"] .terminal-top,
+.orbit-app[data-mac-titlebar="true"] .settings-top,
+.orbit-app[data-mac-titlebar="true"] .control-heading,
+.orbit-app[data-mac-titlebar="true"] .tasks-head {
+  -webkit-app-region: drag;
+}
+.orbit-app[data-mac-titlebar="true"]
+  :is(.sidebar-brand, .terminal-top, .settings-top, .control-heading, .tasks-head)
+  :is(button, a, input, select, [role="tab"], .terminal-tab, .terminal-tab-actions) {
+  -webkit-app-region: no-drag;
+}
+.orbit-app[data-mac-titlebar="true"][data-fullscreen="false"] .sidebar-brand {
+  padding-left: var(--mac-traffic-light-inset, 92px);
+  min-height: max(38px, var(--mac-bar-min-height, 38px));
+}
+.orbit-app[data-mac-titlebar="true"][data-fullscreen="false"] .terminal-top,
+.orbit-app[data-mac-titlebar="true"][data-fullscreen="false"] .tasks-head {
+  height: max(38px, var(--mac-bar-min-height, 38px));
+}
+.orbit-app[data-mac-titlebar="true"][data-fullscreen="false"][data-sidebar-collapsed="true"]
+  :is(.terminal-top, .settings-top, .control-heading, .tasks-head) {
+  padding-left: var(--mac-traffic-light-inset, 92px);
+  min-height: max(38px, var(--mac-bar-min-height, 38px));
+}
+.orbit-app[data-mac-titlebar="true"][data-fullscreen="false"] .collapsed-brand {
+  padding-left: 0;
+}
+@media (max-width: 740px) {
+  .orbit-app[data-mac-titlebar="true"][data-fullscreen="false"]
+    :is(.terminal-top, .settings-top, .control-heading, .tasks-head) {
+    padding-left: var(--mac-traffic-light-inset, 92px);
+    min-height: max(38px, var(--mac-bar-min-height, 38px));
+  }
+}
+
 @media (min-width: 741px) {
   .settings-card > .field:not(:has(textarea)) {
     display: grid;

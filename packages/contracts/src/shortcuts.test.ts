@@ -27,7 +27,7 @@ it("uses the reference split defaults for each platform", () => {
   expect(platformChord("splitRight", "Mod+D", false)).toBe("Mod+Shift+D");
   expect(platformChord("splitDown", "Mod+Shift+D", false)).toBe("Alt+Shift+D");
   expect(platformChord("splitDown", "Mod+Alt+D", false)).toBe("Mod+Alt+D");
-  expect(["Ctrl+Tab", "Ctrl+PageUp", "Alt+Shift+D", "Mod+Shift+Enter"].every(validChord)).toBe(
-    true,
-  );
+  expect(
+    ["Ctrl+Tab", "Ctrl+PageUp", "Alt+Shift+D", "Mod+Shift+Enter", "Mod+,"].every(validChord),
+  ).toBe(true);
 });

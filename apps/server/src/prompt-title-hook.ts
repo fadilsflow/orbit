@@ -1,4 +1,12 @@
-import { promptFromHook, titleFromPrompt } from "./prompt-title.ts";
+import { readPromptHook, titleFromPrompt } from "./prompt-title.ts";
+import { firstAntigravityPrompt } from "./antigravity-prompt.ts";
+
+const source = process.argv[2];
+const native = source === "antigravity";
+const provider = native || source === "claude" ? source : undefined;
+const hookName = process.argv[3];
+// Antigravity expects a valid empty JSON reply. Write it before reading the event.
+if (native) process.stdout.write(hookName === "Stop" ? '{"decision":""}\n' : "{}\n");
 
 const {
   ORBIT_PROMPT_PORT: port,
@@ -14,32 +22,35 @@ if (
   token
 ) {
   try {
-    const chunks: Buffer[] = [];
-    let bytes = 0;
-    for await (const chunk of process.stdin) {
-      const data = Buffer.from(chunk);
-      bytes += data.length;
-      if (bytes > 256 * 1024) break;
-      chunks.push(data);
-    }
-    const prompt =
-      bytes <= 256 * 1024
-        ? promptFromHook(JSON.parse(Buffer.concat(chunks).toString("utf8")))
-        : undefined;
+    const event = await readPromptHook(process.stdin, native, hookName).finally(() =>
+      process.stdin.destroy(),
+    );
+    const prompt = (event && (await firstAntigravityPrompt(event))) ?? event?.prompt;
     const title = prompt && titleFromPrompt(prompt);
-    if (title) {
+    const nativeSessionId =
+      event?.nativeSessionId && /^[a-zA-Z0-9_-]{8,128}$/.test(event.nativeSessionId)
+        ? event.nativeSessionId
+        : undefined;
+    if (title || (provider && event?.activity !== undefined) || (provider && nativeSessionId)) {
       const response = await fetch(`http://127.0.0.1:${port}/api/hooks/prompt-title`, {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ sessionId, token, title }),
-        signal: AbortSignal.timeout(1200),
+        body: JSON.stringify({
+          sessionId,
+          token,
+          title,
+          provider,
+          cwd: event?.cwd,
+          activity: provider ? event?.activity : undefined,
+          nativeSessionId: provider ? nativeSessionId : undefined,
+        }),
+        signal: AbortSignal.timeout(1000),
         redirect: "error",
       });
       if (!response.ok)
-        console.error(`Orbit could not save the terminal title (HTTP ${response.status})`);
+        console.error(`Orbit could not update the agent session (HTTP ${response.status})`);
     }
   } catch {
-    // Naming is optional and must never block the provider from submitting the prompt.
-    console.error("Orbit could not read or save the terminal title");
+    console.error("Orbit could not read or update the agent session");
   }
 }

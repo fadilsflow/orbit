@@ -6,6 +6,7 @@ coverage/
 .vite/
 .vite-plus/
 .orbit/
+.orbit-dev/
 *.log
 .env
 .env.*

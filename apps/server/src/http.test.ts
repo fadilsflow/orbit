@@ -39,6 +39,8 @@ it("serves the live Effect runtime and rejects invalid origins, unregistered pat
     env: {
       ...process.env,
       ORBIT_HOME: join(root, "data"),
+      HOME: root,
+      USERPROFILE: root,
       ORBIT_SERVER_PORT: String(port),
       ...(process.platform === "win32" ? {} : { SHELL: "/bin/sh" }),
     },
@@ -153,6 +155,64 @@ it("serves the live Effect runtime and rejects invalid origins, unregistered pat
       ).status,
     ).toBe(400);
 
+    // Verify Tasks + provider capabilities + agent-only linking over live HTTP.
+    const providersRes = await fetch(origin + "/api/providers");
+    expect(providersRes.status).toBe(200);
+    const providersJson = (await providersRes.json()) as {
+      providers: Array<{ provider: string; supportsExactResume: boolean }>;
+    };
+    expect(providersJson.providers.map((p) => p.provider)).toEqual(
+      expect.arrayContaining(["codex", "claude", "antigravity", "opencode"]),
+    );
+    const createdTaskRes = await send(
+      "/api/tasks",
+      {
+        projectId: project.id,
+        title: "Verify HTTP task workflow",
+        description: "End-to-end persistence check",
+        priority: "High",
+      },
+      origin,
+    );
+    expect(createdTaskRes.status).toBe(200);
+    const createdTask = (await createdTaskRes.json()) as { id: string; status: string };
+    expect(createdTask.id).toBe("ORB-1");
+    // Generic shell session must be rejected from task linking.
+    expect(
+      (await send(`/api/tasks/${createdTask.id}/sessions/link`, { sessionId: session.id }, origin))
+        .status,
+    ).toBe(400);
+    // Live session cannot be archived before stopping.
+    expect(
+      (await send(`/api/sessions/${session.id}/archive`, { archived: true }, origin)).status,
+    ).toBe(409);
+    const taskCheckRes = await send(
+      `/api/tasks/${createdTask.id}/checks`,
+      { text: "Verify server persistence" },
+      origin,
+    );
+    expect(taskCheckRes.status).toBe(200);
+    expect((await taskCheckRes.json()).checks).toHaveLength(1);
+    const taskNoteRes = await send(
+      `/api/tasks/${createdTask.id}/notes`,
+      { text: "Checked via HTTP" },
+      origin,
+    );
+    expect(taskNoteRes.status).toBe(200);
+    expect((await taskNoteRes.json()).notes).toHaveLength(1);
+    const stateRes = await send(
+      "/api/tasks/states",
+      { name: "Verification", color: "#3794ff" },
+      origin,
+    );
+    expect(stateRes.status).toBe(200);
+    const listTasks = (await (await fetch(origin + "/api/tasks")).json()) as {
+      tasks: Array<{ id: string }>;
+      states: Array<{ name: string }>;
+    };
+    expect(listTasks.tasks.some((t) => t.id === createdTask.id)).toBe(true);
+    expect(listTasks.states.some((s) => s.name === "Verification")).toBe(true);
+
     const other = await send("/api/projects", { name: "Other project", repoPath: outside }, origin);
     const otherProject = (await other.json()) as { id: string };
     const deniedInheritance = await send(
@@ -173,7 +233,7 @@ it("serves the live Effect runtime and rejects invalid origins, unregistered pat
       (
         await send(
           "/api/hooks/prompt-title",
-          { sessionId: session.id, token: "wrong", title: "Invalid" },
+          { sessionId: session.id, token: "wrong", provider: "antigravity", activity: "working" },
           origin,
         )
       ).status,

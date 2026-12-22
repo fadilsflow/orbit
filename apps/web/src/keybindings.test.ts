@@ -67,3 +67,12 @@ it("binds Command+R for tab rename and keeps Control+R available to the shell", 
   expect(shortcutAction(key("r", { ctrlKey: true }), shortcutDefaults, true)).toBeUndefined();
   expect(shortcutAction(key("r", { ctrlKey: true }), shortcutDefaults, false)).toBeUndefined();
 });
+
+it("binds Command+, on macOS and Ctrl+, elsewhere to open settings", () => {
+  expect(shortcutAction(key(",", { metaKey: true, code: "Comma" }), shortcutDefaults, true)).toBe(
+    "settings",
+  );
+  expect(shortcutAction(key(",", { ctrlKey: true, code: "Comma" }), shortcutDefaults, false)).toBe(
+    "settings",
+  );
+});

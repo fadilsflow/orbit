@@ -22,6 +22,7 @@ export function terminalSocket(request: HttpServerRequest, terminals: TerminalMa
       if (!Queue.offerUnsafe(queue, frame)) Queue.offerUnsafe(overflow, true);
     };
     yield* Effect.addFinalizer(() => Effect.sync(() => terminals.disconnect(send)));
+    terminals.subscribeActivity(send);
     const write = Effect.forever(
       Queue.take(queue).pipe(Effect.flatMap((frame) => writer.write(JSON.stringify(frame)))),
     );

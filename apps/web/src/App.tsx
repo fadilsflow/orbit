@@ -1,6 +1,6 @@
 import { WorkspaceSidebar } from "./workspace-sidebar.tsx";
 import { WorkspaceIcon } from "./workspace-icons.tsx";
-import { effectiveShortcut, shortcutAction } from "./keybindings.ts";
+import { effectiveShortcut, isMac, shortcutAction } from "./keybindings.ts";
 import { TerminalTabs } from "./terminal-tabs.tsx";
 import { useLocation, useNavigate } from "@tanstack/react-router";
 import { ade, errorMessage } from "@orbit/client-runtime/ade";
@@ -23,7 +23,7 @@ import {
   type PaneDrop,
 } from "@orbit/contracts/layout";
 import { Button } from "@orbit/ui/button";
-import { FolderGit2, LayoutDashboard, ListTodo, SplitSquareHorizontal, X } from "lucide-react";
+import { FolderGit2, LayoutDashboard, SplitSquareHorizontal, X } from "lucide-react";
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { CSSProperties } from "react";
 import orbitLogoUrl from "../../../assets/prod/logo.svg";
@@ -33,10 +33,16 @@ import { CommandPalette } from "./palette.tsx";
 import { ResizeHandle } from "./resize.tsx";
 import { Settings, SettingsNavigation, type SettingsSection } from "./settings.tsx";
 import { Sidebar } from "./sidebar.tsx";
+import { TasksView } from "./tasks/tasks-view.tsx";
 
 import type { TerminalViewAction, ViewRequest } from "./terminal-view.tsx";
 import { emptyLayout, useGit, useWorkspace } from "./use-workspace.ts";
-import { WorkspaceDialog, type LaunchRequest, type Overlay } from "./workspace-dialogs.tsx";
+import {
+  WorkspaceDialog,
+  type LaunchRequest,
+  type Overlay,
+  type ZoomStep,
+} from "./workspace-dialogs.tsx";
 
 import {
   emptyHistory,
@@ -97,7 +103,64 @@ export function App() {
     "/",
   );
   const [settingsSection, setSettingsSection] = useState<SettingsSection>("appearance");
+  const [focusedTaskId, setFocusedTaskId] = useState<string | null>(null);
   const [mobileSidebar, setMobileSidebar] = useState(false);
+  const [desktopFullscreen, setDesktopFullscreen] = useState(false);
+  const [desktopZoom, setDesktopZoom] = useState(() => window.orbitDesktop?.getZoomFactor?.() ?? 1);
+  const [pageZoom, setPageZoom] = useState(1);
+  const [paneFontSizes, setPaneFontSizes] = useState<Partial<Record<string, number>>>({});
+  useLayoutEffect(() => {
+    document.documentElement.style.setProperty("--orbit-page-zoom", String(pageZoom));
+    return () => {
+      document.documentElement.style.removeProperty("--orbit-page-zoom");
+    };
+  }, [pageZoom]);
+  const macTitlebar = window.orbitDesktop?.platform === "darwin";
+  useEffect(() => {
+    const desktop = window.orbitDesktop;
+    if (!desktop || desktop.platform !== "darwin") return;
+    let active = true;
+    let lastZoom = -1;
+    const syncChrome = (force = false) => {
+      const nextZoom = desktop.getZoomFactor?.() ?? 1;
+      if (!Number.isFinite(nextZoom) || nextZoom <= 0) return;
+      if (!force && nextZoom === lastZoom) return;
+      lastZoom = nextZoom;
+      if (active) setDesktopZoom(nextZoom);
+      void desktop.syncWindowChrome?.().then(
+        (chrome) => {
+          if (!active) return;
+          setDesktopFullscreen(chrome.fullscreen);
+          if (Number.isFinite(chrome.zoomFactor) && chrome.zoomFactor > 0) {
+            lastZoom = chrome.zoomFactor;
+            setDesktopZoom(chrome.zoomFactor);
+          }
+        },
+        (cause: unknown) => {
+          console.error("Could not sync window chrome", cause);
+        },
+      );
+    };
+    syncChrome(true);
+    const onResize = () => syncChrome(false);
+    window.addEventListener("resize", onResize);
+    const unsubscribeFullscreen = desktop.onFullscreenChange?.((value) => {
+      setDesktopFullscreen(value);
+      syncChrome(true);
+    });
+    const unsubscribeZoom = desktop.onZoomChange?.((value) => {
+      if (Number.isFinite(value) && value > 0) {
+        lastZoom = value;
+        setDesktopZoom(value);
+      }
+    });
+    return () => {
+      active = false;
+      window.removeEventListener("resize", onResize);
+      unsubscribeFullscreen?.();
+      unsubscribeZoom?.();
+    };
+  }, []);
   const [diff, setDiff] = useState<DiffSelection | null>(null);
   const systemDark = useMedia("(prefers-color-scheme: dark)");
   const narrow = useMedia("(max-width: 740px)");
@@ -493,6 +556,7 @@ export function App() {
         label: "Stop and close",
         description:
           "Orbit will stop the running terminals in this tab and remove their saved history.",
+        focusSubmit: true,
         run: close,
       });
     else run(close());
@@ -504,6 +568,7 @@ export function App() {
         title: "Close " + session.title,
         description: "Orbit will stop the running terminal and remove its saved history.",
         label: "Stop and close",
+        focusSubmit: true,
         run: () => closeSession(session, true),
       });
     else run(closeSession(session, false));
@@ -590,10 +655,72 @@ export function App() {
     workspaceForward: () => navigateWorkspace(forward),
     sidebar: toggleSidebar,
     git: toggleGit,
+    settings: () => {
+      if (!settings) openSettings();
+    },
   };
 
   useLayoutEffect(() => {
+    const zoom = (step: ZoomStep, target: EventTarget | null) => {
+      const element = target instanceof Element ? target : null;
+      const pane = element?.closest<HTMLElement>("[data-pane-id]");
+      const paneId =
+        pane?.dataset.paneId ??
+        (element?.closest('.terminal-tab[data-current="true"]') ? layout.focus : null);
+      if (paneId) {
+        setPaneFontSizes((current) => {
+          if (step === 0) {
+            const updated = { ...current };
+            delete updated[paneId];
+            return updated;
+          }
+          const size = Math.max(8, Math.min(36, (current[paneId] ?? preferences.fontSize) + step));
+          return { ...current, [paneId]: size };
+        });
+        return;
+      }
+      const adjust = (current: number) =>
+        step === 0 ? 1 : Math.max(0.5, Math.min(2.5, current + step * 0.1));
+      const desktop = window.orbitDesktop;
+      if (desktop?.setZoomFactor && desktop.getZoomFactor) {
+        const factor = adjust(desktop.getZoomFactor());
+        desktop.setZoomFactor(factor);
+        setDesktopZoom(factor);
+      } else {
+        setPageZoom(adjust);
+      }
+    };
+    const unsubscribeZoomShortcut = window.orbitDesktop?.onZoomShortcut?.((step) =>
+      zoom(step, document.activeElement),
+    );
+    const unsubscribeOpenSettings = window.orbitDesktop?.onOpenSettings?.(() => {
+      if (!overlay && !settings) {
+        setPalette(null);
+        openSettings();
+      }
+    });
     const handle = (event: KeyboardEvent) => {
+      if (
+        !event.defaultPrevented &&
+        !event.isComposing &&
+        !event.altKey &&
+        (isMac() ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey)
+      ) {
+        const step =
+          event.key === "+" || event.key === "="
+            ? 1
+            : event.key === "-"
+              ? -1
+              : event.key === "0"
+                ? 0
+                : null;
+        if (step !== null) {
+          event.preventDefault();
+          event.stopPropagation();
+          zoom(step, event.target);
+          return;
+        }
+      }
       if (
         event.defaultPrevented ||
         event.repeat ||
@@ -644,7 +771,7 @@ export function App() {
       const historyAction = action === "workspaceBack" || action === "workspaceForward";
       if (
         !action ||
-        (settings && action !== "palette" && !historyAction) ||
+        (settings && action !== "palette" && action !== "settings" && !historyAction) ||
         (palette !== null && action !== "palette")
       )
         return;
@@ -663,13 +790,23 @@ export function App() {
       )
         return;
       if (["nextTab", "previousTab", "recentTab"].includes(action) && tabs.length < 2) return;
-      if ((control || projectsView || tasksView) && action !== "palette" && !historyAction) return;
+      if (
+        (control || projectsView || tasksView) &&
+        action !== "palette" &&
+        action !== "settings" &&
+        !historyAction
+      )
+        return;
       event.preventDefault();
       event.stopPropagation();
       actions[action]();
     };
     window.addEventListener("keydown", handle, true);
-    return () => window.removeEventListener("keydown", handle, true);
+    return () => {
+      window.removeEventListener("keydown", handle, true);
+      unsubscribeZoomShortcut?.();
+      unsubscribeOpenSettings?.();
+    };
   });
   const keys = (action: ShortcutAction) =>
     shortcutLabel(effectiveShortcut(action, preferences.shortcuts));
@@ -688,6 +825,10 @@ export function App() {
     restart,
     requestResume,
     requestClose,
+    onOpenTask: (taskId) => {
+      setFocusedTaskId(taskId);
+      go("/tasks");
+    },
     setOverlay,
   });
 
@@ -706,9 +847,17 @@ export function App() {
   return (
     <div
       className="orbit-app"
-      style={{ "--sidebar-width": preferences.sidebarWidth + "px" } as CSSProperties}
+      style={
+        {
+          "--sidebar-width": preferences.sidebarWidth + "px",
+          "--mac-traffic-light-inset": `${Math.round(92 / desktopZoom)}px`,
+          "--mac-bar-min-height": `${Math.round(38 / desktopZoom)}px`,
+        } as CSSProperties
+      }
       data-sidebar-collapsed={preferences.sidebarCollapsed}
       data-mobile-sidebar={mobileSidebar}
+      data-mac-titlebar={macTitlebar}
+      data-fullscreen={desktopFullscreen}
     >
       <WorkspaceSidebar
         surface={activeSurface}
@@ -926,6 +1075,10 @@ export function App() {
                                   connection={connection}
                                   transport={transport}
                                   appearance={preferences}
+                                  paneFontSizes={paneFontSizes}
+                                  // Concurrent WebGL panes share xterm's font atlas. Use the
+                                  // independent DOM renderer for nested layouts and hidden tabs.
+                                  allowWebgl={visible && tab.root?.type === "leaf"}
                                   theme={theme}
                                   request={visible ? viewRequest : null}
                                   keys={keys}
@@ -1093,19 +1246,16 @@ export function App() {
             </main>
           )}
           {tasksView && (
-            <main className="control-view">
-              <header className="control-heading">
-                {headerBrand}
-                <h1>Tasks</h1>
-              </header>
-              <section className="control-empty">
-                <ListTodo />
-                <p>Task list, Kanban board, and session-task links will live here (Phase 02).</p>
-                <Button variant="outline" onClick={() => go("/")}>
-                  <WorkspaceIcon name="terminal" /> Back to Terminal
-                </Button>
-              </section>
-            </main>
+            <TasksView
+              leading={headerBrand}
+              projects={projects}
+              sessions={sessions}
+              activeProjectId={projectId}
+              initialTaskId={focusedTaskId}
+              onOpenSession={showSession}
+              onRefreshWorkspace={refresh}
+              onReport={report}
+            />
           )}
         </div>
       </div>

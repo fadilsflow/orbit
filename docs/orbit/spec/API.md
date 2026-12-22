@@ -4,15 +4,23 @@ All wire payloads are defined with **Effect `Schema`** in `packages/contracts` (
 
 ## Local ADE Server (`apps/server`, default `127.0.0.1:4170`)
 
-- **Implemented Phase 00 endpoints:** `GET /api/health` (`HealthResponse`), `GET /api/projects`.
-- **Phase 01 REST endpoints (`effect/http`):**
-  - `GET /api/projects`, `POST /api/projects` (`CreateProjectRequest`), `DELETE /api/projects/:id`
+- **Implemented Phase 00–01 REST endpoints (`effect/http`):**
+  - `GET /api/health` (`HealthResponse`), `GET /api/state` (`AdeState`), `GET /api/providers` (verified provider availability, native resume & context injection capabilities)
+  - `GET /api/projects`, `POST /api/projects` (`CreateProjectRequest`), `PATCH /api/projects/:id`, `DELETE /api/projects/:id`
   - `GET /api/projects/:id/sessions`, `GET /api/sessions`
-  - `POST /api/sessions` (`CreateTerminalSessionRequest` → `TerminalSession`)
-  - `PATCH /api/sessions/:id` (`UpdateTerminalSessionRequest` → `TerminalSession`)
-  - `POST /api/sessions/:id/restart`, `DELETE /api/sessions/:id`
-  - `GET /api/projects/:id/layout`, `PUT /api/projects/:id/layout` (`SplitLayoutNode | null`)
-  - Git status/diff/worktree endpoints (`GET /api/projects/:id/git`, `POST /api/projects/:id/worktrees`)
+  - `POST /api/sessions` (`CreateTerminalSessionRequest` → `LocalSession`), `PATCH /api/sessions/:id` (`SessionPatch` → `LocalSession`)
+  - `POST /api/sessions/:id/open` (record `lastUsedAt`), `POST /api/sessions/:id/stop` (stop PTY while keeping session record/history/`nativeSessionId`), `POST /api/sessions/:id/resume` (exact native provider resume; fails 409 if missing/unavailable, never silently starts a new conversation), `POST /api/sessions/:id/restart`, `POST /api/sessions/:id/archive` (archive/restore stopped session), `POST /api/sessions/:id/create-task` (create & link task from an existing Agent Session), `DELETE /api/sessions/:id`
+  - `POST /api/sessions/close-exited`
+  - `GET /api/tasks`, `POST /api/tasks`, `GET /api/tasks/:id`, `PATCH /api/tasks/:id`, `DELETE /api/tasks/:id` (unlinks sessions without deleting them)
+  - `POST /api/tasks/states` (create custom workflow state)
+  - `POST /api/tasks/:id/checks`, `PATCH /api/tasks/:id/checks/:checkId`, `DELETE /api/tasks/:id/checks/:checkId`
+  - `POST /api/tasks/:id/notes`
+  - `POST /api/tasks/:id/sessions` (Start Task / New Agent Session with task context & optional instructions)
+  - `POST /api/tasks/:id/sessions/link` (link existing Agent Session; rejects generic shells), `POST /api/tasks/:id/sessions/unlink`
+  - `GET /api/projects/:id/layout`, `PUT /api/projects/:id/layout` (`Layout`)
+  - Git status/diff/stage/optional worktree endpoints (`GET /api/projects/:id/git`, `POST /api/projects/:id/diff`, `POST /api/projects/:id/stage`, `POST /api/projects/:id/worktrees`, `DELETE /api/projects/:id/worktrees`)
+  - `PUT /api/preferences`, `GET /api/presets/:id`, `POST /api/commands`, `PUT /api/commands/:id`, `DELETE /api/commands/:id`, `DELETE /api/snapshots/exited`
+  - `POST /api/hooks/prompt-title` (token-scoped hook for prompt title, agent activity, and native session ID capture)
 - **Phase 01 WebSocket (`WS /api/ws/terminals`):**
   - Client → server frames: `TerminalClientFrame` (`input`, `resize`, `ack`, `attach`, `detach`).
   - Server → client frames: `TerminalServerFrame` (`output`, `snapshot`, `status`, `error`).

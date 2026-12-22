@@ -1,5 +1,6 @@
 import { ade } from "@orbit/client-runtime/ade";
 import type { GitStatus, LocalProject, LocalSession, Worktree } from "@orbit/contracts/ade";
+import { isTaskAgentSession } from "@orbit/contracts/tasks";
 import { Archive, Pin } from "lucide-react";
 import { isLive, sessionPreset, presetName, type ActionItem } from "./chrome.tsx";
 import { moveItems } from "./sidebar.tsx";
@@ -33,6 +34,7 @@ export function workspaceMenus({
   restart,
   requestResume,
   requestClose,
+  onOpenTask,
   setOverlay,
 }: {
   projects: ReadonlyArray<LocalProject>;
@@ -48,6 +50,7 @@ export function workspaceMenus({
   restart: (session: LocalSession) => void;
   requestResume: (preset: "codex" | "antigravity", session: LocalSession) => void;
   requestClose: (session: LocalSession) => void;
+  onOpenTask: (taskId: string) => void;
   setOverlay: (overlay: Overlay) => void;
 }) {
   const patchProject = (item: LocalProject, patch: Parameters<typeof ade.patchProject>[1]) =>
@@ -156,12 +159,40 @@ export function workspaceMenus({
     ],
     sessionMenu: (item: LocalSession): ReadonlyArray<ActionItem> => {
       const preset = sessionPreset(item);
+      const isAgent = isTaskAgentSession(item);
+      const live = isLive(item);
       return [
         { label: "Focus in workspace", run: () => run(showSession(item)) },
         {
           label: "Session details",
           run: () => setOverlay({ type: "session", session: item }),
         },
+        ...(item.linkedTaskId
+          ? [
+              {
+                label: `Open task ${item.linkedTaskId}`,
+                run: () => onOpenTask(item.linkedTaskId!),
+              },
+              {
+                label: "Unlink task",
+                run: () =>
+                  run(ade.unlinkTaskSession(item.linkedTaskId!, item.id).then(() => refresh())),
+              },
+            ]
+          : isAgent
+            ? [
+                {
+                  label: "Create task from session",
+                  run: () =>
+                    run(
+                      ade.createTaskFromSession(item.id, {}).then(async (result) => {
+                        await refresh();
+                        onOpenTask(result.task.id);
+                      }),
+                    ),
+                },
+              ]
+            : []),
         {
           label: "Duplicate session",
           run: () => {
@@ -178,10 +209,41 @@ export function workspaceMenus({
               );
           },
         },
-        ...(preset === "codex" || preset === "antigravity"
-          ? [{ label: `Resume ${presetName[preset]}`, run: () => requestResume(preset, item) }]
+        ...(isAgent && !live
+          ? [
+              {
+                label: `Resume ${presetName[preset]}`,
+                run: () =>
+                  item.nativeSessionId || item.resume?.id
+                    ? run(
+                        ade
+                          .resumeSession(item.id)
+                          .then((resumed) => refresh().then(() => showSession(resumed))),
+                      )
+                    : preset === "codex" || preset === "antigravity"
+                      ? requestResume(preset, item)
+                      : onOpenTask(item.linkedTaskId ?? ""),
+              },
+            ]
+          : preset === "codex" || preset === "antigravity"
+            ? [{ label: `Resume ${presetName[preset]}`, run: () => requestResume(preset, item) }]
+            : []),
+        ...(live
+          ? [
+              {
+                label: "Stop session",
+                run: () => run(ade.stopSession(item.id).then(() => refresh())),
+              },
+            ]
+          : [{ label: "Restart session", run: () => restart(item) }]),
+        ...(!live && isAgent
+          ? [
+              {
+                label: item.archived ? "Restore session" : "Archive session",
+                run: () => run(ade.archiveSession(item.id, !item.archived).then(() => refresh())),
+              },
+            ]
           : []),
-        { label: "Restart session", disabled: isLive(item), run: () => restart(item) },
         {
           label: item.pinned ? "Unpin session" : "Pin session",
           run: () => run(ade.patchSession(item.id, { pinned: !item.pinned }).then(() => refresh())),

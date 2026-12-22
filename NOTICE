@@ -24,3 +24,16 @@ Provider marks for Codex, Claude Code, OpenCode, and Antigravity are
 adapted from Orca's provider icon components and bundled Antigravity
 favicon (Copyright © 2026 Lovecast Inc.). The marks identify their
 respective CLI products.
+
+Antigravity prompt hooks follow Orca's bounded-stdin and no-op reply
+behavior, with local transcript parsing for explicit user prompts.
+Terminal resizing and reveal repaint follow Orca's measurable-pane and
+WebGL canvas recovery patterns (Copyright © 2026 Lovecast Inc.).
+
+Orbit bundles JetBrains Mono 2.304 from https://github.com/JetBrains/JetBrainsMono.
+The font is distributed under the SIL Open Font License 1.1 in
+apps/web/public/JetBrainsMono-OFL.txt. DOM block glyph fills follow the
+rendering approach in Orca (Copyright © 2026 Lovecast Inc.).
+
+Agent activity follows Orca's Antigravity hook lifecycle, Codex rollout turn
+boundaries, and OSC 7501 program-status handling (Copyright © 2026 Lovecast Inc.).

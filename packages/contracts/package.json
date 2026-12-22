@@ -7,6 +7,7 @@
     "./domain": "./src/domain.ts",
     "./permissions": "./src/permissions.ts",
     "./ade": "./src/ade.ts",
+    "./tasks": "./src/tasks.ts",
     "./layout": "./src/layout.ts",
     "./shortcuts": "./src/shortcuts.ts"
   },

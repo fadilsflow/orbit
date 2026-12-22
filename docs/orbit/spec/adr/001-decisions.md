@@ -20,8 +20,21 @@
 ## ADR-002 — Terminal-First ADE (2026-12-21)
 
 - **Context:** Building and maintaining custom Chat UIs and structured SDK/JSON-RPC adapters per coding-agent provider slows iteration and breaks as official CLIs evolve.
-- **Decision (Accepted):** Remove custom Chat UI and structured provider SDK adapters from scope. Orbit's ADE focuses strictly on an **Orca-inspired terminal workspace** (`Projects → Sessions` sidebar + recursive **split terminals** powered by `node-pty` and `@xterm/xterm` WebGL) where developers run official agent CLIs (`claude`, `codex`, `opencode`, etc.) directly inside PTYs.
+- **Decision (Accepted):** Defer structured agent chat UI to a future release and remove structured provider SDK adapters from current scope. Orbit's ADE focuses strictly on an **Orca-inspired terminal workspace** (`Projects → Sessions` sidebar + recursive **split terminals** powered by `node-pty` and `@xterm/xterm` WebGL) where developers run official agent CLIs (`claude`, `codex`, `antigravity`, `opencode`) directly inside PTYs.
 - **Reference:** `stablyai/orca` (MIT) serves strictly as an external UX/layout reference; keep Orbit on its lean 100% Effect TS monorepo stack.
+
+## ADR-003 — First-Class Agent Sessions & Local Task Workspace (2026-12-22)
+
+- **Context:** Tasks need to launch, resume, and coordinate real coding-agent work without duplicating sessions, introducing mandatory worktrees, or coupling task status to terminal process exit.
+- **Decision (Accepted):**
+  - Model **Agent Sessions** as first-class persisted entities distinct from generic shell/custom terminals (`is_agent_session`, `archived`, `last_used_at`, `native_session_id`, `native_session_source`). Shell and terminal are execution interfaces; Agent Sessions represent persistent agent work.
+  - Integrate **Tasks** directly with Agent Sessions (never generic shells), allowing multiple independent Agent Sessions per task (including different providers) and standalone Agent Sessions without a task.
+  - Access the exact same Agent Session record from **Tasks**, the **project sidebar**, and **session history** without duplication.
+  - Implement exact **native provider resume** using persisted provider-specific identifiers and verified per-provider CLI flags; never silently start a new conversation when resume fails.
+  - Keep **worktrees optional** (never required for Tasks or Agent Sessions) and keep **task status and Agent Session lifecycle independent** (agent exit never marks a task `Done`).
+  - Warn explicitly when concurrent live Agent Sessions share the same canonical working directory.
+  - Build the **Tasks workspace** UI directly against `docs/orbit/RAXZA-Orbit-Tasks-v6.html` using Orbit's existing design system and VS Code Dark Modern tokens.
+- **Consequences:** Developers get a fast, persistent local task-to-agent workflow in Phase 01 while preserving the working terminal workspace and existing local data via additive SQLite migrations. Phase 02 syncs only allowlisted metadata to `@orbit/api`.
 
 ## Superseded archives
 

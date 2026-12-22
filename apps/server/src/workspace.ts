@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { fileURLToPath } from "node:url";
+import { promptHookCommand } from "./managed-prompt-hook.ts";
 import { basename, join } from "node:path";
 import type {
   CreateWorktree,
@@ -18,6 +18,7 @@ import type {
   SplitLayoutNode,
   TerminalPreset,
 } from "@orbit/contracts/domain";
+import { isAgentPreset, isTaskAgentSession } from "@orbit/contracts/tasks";
 import { clampRatio, composeTabs, panes, terminalTabs } from "@orbit/contracts/layout";
 import { validChord } from "@orbit/contracts/shortcuts";
 import { AdeFailure, fail } from "./failure.ts";
@@ -32,7 +33,12 @@ import {
   scopedTerminalDirectory,
   stageFile,
 } from "./git.ts";
-import { findExecutable, launchConfig } from "./processes.ts";
+import {
+  findExecutable,
+  launchConfig,
+  providerCapabilities,
+  verifyOpencodeSessionExists,
+} from "./processes.ts";
 import type { LocalStore } from "./storage.ts";
 import type { TerminalManager } from "./terminals.ts";
 
@@ -100,15 +106,6 @@ export function createWorkspace(store: LocalStore, terminals: TerminalManager, d
         return { kind: appearance.kind, value };
     }
   };
-  const commandPaths = [
-    process.execPath,
-    fileURLToPath(new URL("./prompt-title-hook.ts", import.meta.url)),
-  ];
-  const promptHookCommand = commandPaths
-    .map((path) =>
-      process.platform === "win32" ? `"${path}"` : "'" + path.replaceAll("'", "'\\''") + "'",
-    )
-    .join(" ");
   const project = (id: string) => store.getProject(id) ?? fail("Project not found", 404);
   const session = (id: string) => store.getSession(id) ?? fail("Terminal session not found", 404);
   const activeProject = (id: string) => {
@@ -120,7 +117,9 @@ export function createWorkspace(store: LocalStore, terminals: TerminalManager, d
   const visibleSessions = (id?: string) =>
     store.listSessions(id).map((item) => {
       const detectedAgent = terminals.agent(item.id);
-      return detectedAgent ? { ...item, detectedAgent } : item;
+      return detectedAgent
+        ? { ...item, detectedAgent, agentActivity: terminals.activity(item.id) }
+        : item;
     });
   const layoutScope = async (id: string, path?: string | null) => {
     const target = project(id);
@@ -211,15 +210,31 @@ export function createWorkspace(store: LocalStore, terminals: TerminalManager, d
       }
       if (input.resume) {
         const id = input.resume.id;
-        const validId = id !== null && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(id);
+        const validId =
+          id !== null &&
+          (input.preset === "opencode"
+            ? /^[a-zA-Z0-9_-]{8,128}$/.test(id)
+            : /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(id));
         if (
-          (input.preset !== "codex" && input.preset !== "antigravity") ||
-          (id === null ? input.preset !== "codex" : !validId)
+          !isAgentPreset(input.preset) ||
+          (id === null ? input.preset !== "codex" && input.preset !== "claude" : !validId)
         )
-          fail("Enter a valid conversation UUID for Codex or Antigravity");
+          fail("Enter a valid conversation ID for this provider");
       }
+      if (input.initialPrompt && input.initialPrompt.length > 32000)
+        fail("Initial prompt exceeds 32,000 characters");
       const branch = await checkoutBranch(checkout);
       const now = new Date().toISOString();
+      const assignedSessionId =
+        input.preset === "claude" && !input.resume?.id
+          ? (input.nativeSessionId ?? randomUUID())
+          : (input.nativeSessionId ?? null);
+      const nativeSessionId = input.resume?.id ?? assignedSessionId ?? null;
+      const nativeSessionSource = input.resume?.id
+        ? ("manual" as const)
+        : assignedSessionId
+          ? ("assigned" as const)
+          : null;
       const value = {
         id: randomUUID(),
         projectId: target.id,
@@ -235,6 +250,11 @@ export function createWorkspace(store: LocalStore, terminals: TerminalManager, d
         linkedTaskId: input.linkedTaskId ?? null,
         createdAt: now,
         updatedAt: now,
+        lastUsedAt: now,
+        isAgentSession: isAgentPreset(input.preset),
+        archived: false,
+        nativeSessionId,
+        nativeSessionSource,
         pinned: false,
         position: Date.now(),
         notes: "",
@@ -244,7 +264,15 @@ export function createWorkspace(store: LocalStore, terminals: TerminalManager, d
         ...(input.resume ? { resume: input.resume } : {}),
       };
       store.upsertSession(value);
-      return (await terminals.spawn(value, input.cols, input.rows)) ?? session(value.id);
+      return (
+        (await terminals.spawn(value, input.cols, input.rows, {
+          initialPrompt: input.initialPrompt,
+          assignedSessionId:
+            input.preset === "claude" && !input.resume?.id && assignedSessionId
+              ? assignedSessionId
+              : undefined,
+        })) ?? session(value.id)
+      );
     },
     patchSession: (id: string, patch: typeof SessionPatch.Type) => {
       const old = session(id);
@@ -255,6 +283,10 @@ export function createWorkspace(store: LocalStore, terminals: TerminalManager, d
         (patch.position !== undefined && !Number.isFinite(patch.position))
       )
         fail("Session details exceed their limits");
+      if (patch.nativeSessionId && !/^[a-zA-Z0-9_-]{8,128}$/.test(patch.nativeSessionId))
+        fail("Enter a valid native session ID");
+      if (patch.archived === true && terminals.busy(id))
+        fail("Stop the session before archiving", 409);
       const value = {
         ...old,
         title: patch.title === undefined ? old.title : title(patch.title),
@@ -264,10 +296,139 @@ export function createWorkspace(store: LocalStore, terminals: TerminalManager, d
         notes: patch.notes ?? old.notes,
         nextAction: patch.nextAction ?? old.nextAction,
         linkedTaskId: patch.linkedTaskId === undefined ? old.linkedTaskId : patch.linkedTaskId,
+        archived: patch.archived ?? old.archived,
+        ...(patch.lastUsedAt !== undefined ? { lastUsedAt: patch.lastUsedAt } : {}),
+        ...(patch.nativeSessionId !== undefined
+          ? {
+              nativeSessionId: patch.nativeSessionId,
+              nativeSessionSource: patch.nativeSessionId ? ("manual" as const) : null,
+            }
+          : {}),
       };
+      store.upsertSession(value);
+      if (value.archived && !old.archived) store.detachSession(value);
+      return value;
+    },
+    openSession: (id: string) => {
+      const old = session(id);
+      const now = new Date().toISOString();
+      const value = { ...old, lastUsedAt: now };
       store.upsertSession(value);
       return value;
     },
+    stopSession: async (id: string) => {
+      session(id);
+      await terminals.stop(id);
+      return session(id);
+    },
+    archiveSession: (id: string, archived: boolean) => {
+      const old = session(id);
+      if (archived && terminals.busy(id)) fail("Stop the session before archiving", 409);
+      const value = { ...old, archived, updatedAt: new Date().toISOString() };
+      store.upsertSession(value);
+      if (archived) store.detachSession(value);
+      return value;
+    },
+    resumeSession: async (
+      id: string,
+      options: { readonly allowConcurrent?: boolean; readonly nativeSessionId?: string | null },
+    ) => {
+      const old = session(id);
+      if (terminals.busy(id)) {
+        const now = new Date().toISOString();
+        const touched = { ...old, lastUsedAt: now };
+        store.upsertSession(touched);
+        return touched;
+      }
+      const target = activeProject(old.projectId);
+      const checkout = await projectDirectory(target, old.worktreePath);
+      await scopedTerminalDirectory(checkout, old.cwd);
+      const effectivePreset = isAgentPreset(old.preset)
+        ? old.preset
+        : (terminals.agent(id) ?? null);
+      if (!effectivePreset || !isTaskAgentSession(old))
+        return fail("Only Agent Sessions support native resume", 400);
+      const candidateId = (
+        options.nativeSessionId ??
+        old.nativeSessionId ??
+        old.resume?.id ??
+        ""
+      ).trim();
+      if (!candidateId) {
+        return fail(
+          "No native session ID is recorded for this session. Provide a valid session ID to resume, or start a new session.",
+          409,
+        );
+      }
+      if (
+        effectivePreset === "opencode"
+          ? !/^[a-zA-Z0-9_-]{8,128}$/.test(candidateId)
+          : !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(candidateId)
+      ) {
+        return fail(
+          "The recorded native session ID is not valid for " + presetLabels[effectivePreset],
+          400,
+        );
+      }
+      const { executable } = launchConfig(store.getPreferences(), effectivePreset);
+      const resolved = await findExecutable(executable);
+      if (!resolved) {
+        return fail(
+          `${presetLabels[effectivePreset]} CLI is not available on PATH (${executable}). Configure it in Settings before resuming.`,
+          422,
+        );
+      }
+      if (effectivePreset === "opencode") {
+        const status = await verifyOpencodeSessionExists(resolved, old.cwd, candidateId);
+        if (status === "missing") {
+          fail(
+            `OpenCode session "${candidateId}" was not found in this project. Resume aborted to avoid starting a new conversation.`,
+            409,
+          );
+        }
+      }
+      const concurrent = store
+        .listSessions()
+        .some(
+          (item) =>
+            item.id !== old.id &&
+            !item.archived &&
+            item.cwd === old.cwd &&
+            isTaskAgentSession(item) &&
+            terminals.busy(item.id),
+        );
+      if (concurrent && !options.allowConcurrent) {
+        fail(
+          "Another Agent Session is running in this working directory. Confirm before resuming concurrently.",
+          409,
+        );
+      }
+      const branch = await checkoutBranch(checkout);
+      const now = new Date().toISOString();
+      const value = {
+        ...old,
+        branch,
+        archived: false,
+        lastUsedAt: now,
+        updatedAt: now,
+        nativeSessionId: candidateId,
+        nativeSessionSource:
+          options.nativeSessionId !== undefined
+            ? ("manual" as const)
+            : (old.nativeSessionSource ?? "manual"),
+        resume: { id: candidateId },
+        error: null,
+        revision: old.revision + 1,
+      };
+      store.upsertSession(value);
+      return (
+        (await terminals.spawn(value, undefined, undefined, {
+          presetOverride: effectivePreset,
+          resumeOverride: { id: candidateId },
+        })) ?? session(id)
+      );
+    },
+    providers: () => providerCapabilities(store.getPreferences()),
     restart: async (id: string) => {
       const old = session(id);
       if (terminals.busy(id)) fail("Session is already running", 409);

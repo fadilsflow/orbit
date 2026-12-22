@@ -1,5 +1,6 @@
 import { SearchAddon } from "@xterm/addon-search";
 import { FitAddon } from "@xterm/addon-fit";
+import type { WebglAddon } from "@xterm/addon-webgl";
 import { SerializeAddon } from "@xterm/addon-serialize";
 import { Unicode11Addon } from "@xterm/addon-unicode11";
 import { WebLinksAddon } from "@xterm/addon-web-links";
@@ -8,12 +9,13 @@ import type { ConnectionState, TerminalTransport } from "@orbit/client-runtime/t
 import type { LocalSession, Preferences } from "@orbit/contracts/ade";
 import { ArrowDown, ArrowUp, Search, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { observeTerminalBlocks } from "./terminal-block-glyphs.ts";
 import { IconButton, isLive } from "./chrome.tsx";
 
 const dark: ITheme = {
   background: "#1f1f1f",
-  foreground: "#cccccc",
-  cursor: "#aeafad",
+  foreground: "#d4d7dc",
+  cursor: "#b5c7db",
   selectionBackground: "#264f78",
   black: "#2f3337",
   red: "#cd3131",
@@ -23,7 +25,7 @@ const dark: ITheme = {
   magenta: "#bc3fbc",
   cyan: "#11a8cd",
   white: "#e5e5e5",
-  brightBlack: "#666666",
+  brightBlack: "#85878e",
   brightRed: "#f14c4c",
   brightGreen: "#23d18b",
   brightYellow: "#f5f543",
@@ -63,13 +65,46 @@ export type TerminalViewAction =
   | "paste"
   | "selectAll";
 export type ViewRequest = { id: string; action: TerminalViewAction; stamp: number };
-type View = { terminal: Terminal; search: SearchAddon; serialize: SerializeAddon; fit: () => void };
+type View = {
+  terminal: Terminal;
+  search: SearchAddon;
+  serialize: SerializeAddon;
+  fit: () => void;
+  present: () => void;
+  webgl: WebglAddon | null;
+};
+
+let terminalFontLoad: Promise<void> | undefined;
+function loadTerminalFonts() {
+  terminalFontLoad ??= Promise.all([
+    document.fonts.load('400 15px "JetBrains Mono"'),
+    document.fonts.load('600 15px "JetBrains Mono"'),
+  ]).then(
+    () => undefined,
+    () => {
+      console.warn(
+        "Orbit could not load the bundled terminal font. Using the configured fallback.",
+      );
+    },
+  );
+  return terminalFontLoad;
+}
+
+const validGrid = ({ cols, rows }: { cols: number; rows: number }) =>
+  Number.isSafeInteger(cols) &&
+  cols >= 2 &&
+  cols <= 400 &&
+  Number.isSafeInteger(rows) &&
+  rows >= 2 &&
+  rows <= 160;
 
 export function TerminalView({
   session,
   transport,
   connection,
   appearance,
+  fontSize,
+  allowWebgl,
   theme,
   request,
   onFocus,
@@ -80,6 +115,8 @@ export function TerminalView({
   transport: TerminalTransport;
   connection: ConnectionState;
   appearance: Preferences;
+  fontSize: number;
+  allowWebgl: boolean;
   theme: "dark" | "light";
   request: ViewRequest | null;
   onFocus: () => void;
@@ -88,8 +125,24 @@ export function TerminalView({
 }) {
   const mount = useRef<HTMLDivElement>(null);
   const api = useRef<View | null>(null);
-  const callbacks = useRef({ onFocus, onError, onFile, appearance, theme });
-  callbacks.current = { onFocus, onError, onFile, appearance, theme };
+  const callbacks = useRef({
+    onFocus,
+    onError,
+    onFile,
+    appearance,
+    fontSize,
+    theme,
+    live: isLive(session),
+  });
+  callbacks.current = {
+    onFocus,
+    onError,
+    onFile,
+    appearance,
+    fontSize,
+    theme,
+    live: isLive(session),
+  };
   const [truncated, setTruncated] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [query, setQuery] = useState("");
@@ -98,16 +151,34 @@ export function TerminalView({
   const [gpu, setGpu] = useState(false);
   const [ready, setReady] = useState(false);
   const received = useRef(false);
+  const [fontsReady, setFontsReady] = useState(false);
 
   useEffect(() => {
-    if (!mount.current) return;
+    let disposed = false;
+    void loadTerminalFonts().then(() => {
+      if (!disposed) setFontsReady(true);
+    });
+    return () => {
+      disposed = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!fontsReady || !mount.current) return;
     const node = mount.current;
     const options = callbacks.current.appearance;
     const terminal = new Terminal({
       allowProposedApi: true,
       cursorBlink: true,
+      cursorStyle: "bar",
+      cursorWidth: 2,
+      cursorInactiveStyle: "none",
+      fontWeight: 400,
+      fontWeightBold: 600,
+      customGlyphs: true,
+      minimumContrastRatio: callbacks.current.theme === "dark" ? 3 : 4.5,
       fontFamily: options.fontFamily,
-      fontSize: options.fontSize,
+      fontSize: callbacks.current.fontSize,
       lineHeight: options.lineHeight,
       scrollback: options.scrollback,
       theme: callbacks.current.theme === "dark" ? dark : light,
@@ -155,31 +226,102 @@ export function TerminalView({
     });
     let disposed = false;
     let scheduled = 0;
+    let paintFrame = 0;
+    let settle: ReturnType<typeof setTimeout> | undefined;
+    let visible = false;
+    let dpr = window.devicePixelRatio;
+    let lastRequested = "";
+    const resizeTo = (size: { cols: number; rows: number }) => {
+      if (validGrid(size) && (terminal.cols !== size.cols || terminal.rows !== size.rows))
+        terminal.resize(size.cols, size.rows);
+    };
     const resize = () => {
       cancelAnimationFrame(scheduled);
       scheduled = requestAnimationFrame(() => {
-        if (disposed || node.clientWidth < 15 || node.clientHeight < 20) return;
-        fit.fit();
-        transport.resize(session.id, terminal.cols, terminal.rows);
+        if (disposed) return;
+        const measurable = node.clientWidth >= 15 && node.clientHeight >= 20 && !document.hidden;
+        if (!measurable) {
+          visible = false;
+          clearTimeout(settle);
+          return;
+        }
+        if (!visible || dpr !== window.devicePixelRatio) {
+          view.present();
+          dpr = window.devicePixelRatio;
+        }
+        visible = true;
+        if (!received.current) return;
+        const proposed = fit.proposeDimensions();
+        if (!proposed) return;
+        const size = { cols: Math.min(proposed.cols, 400), rows: Math.min(proposed.rows, 160) };
+        if (!validGrid(size)) return;
+        if (!callbacks.current.live) {
+          resizeTo(size);
+          return;
+        }
+        const key = size.cols + "x" + size.rows;
+        clearTimeout(settle);
+        if (key === lastRequested) return;
+        // Keep the canvas stable while the divider is moving. A TUI redraws once the grid settles.
+        settle = setTimeout(() => {
+          lastRequested = key;
+          transport.resize(session.id, size.cols, size.rows);
+        }, 65);
       });
     };
-    api.current = { terminal, search, serialize: serializer, fit: resize };
+    const view: View = {
+      terminal,
+      search,
+      serialize: serializer,
+      fit: resize,
+      webgl: null,
+      present: () => {
+        cancelAnimationFrame(paintFrame);
+        paintFrame = requestAnimationFrame(() => {
+          if (!disposed && node.clientHeight) terminal.refresh(0, terminal.rows - 1);
+        });
+      },
+    };
+    api.current = view;
+    const stopBlockObserver = observeTerminalBlocks(node);
     const observer = new ResizeObserver(resize);
     observer.observe(node);
+    const reveal = () => {
+      visible = false;
+      resize();
+    };
+    window.addEventListener("resize", resize);
+    document.addEventListener("visibilitychange", reveal);
+    void document.fonts.ready.then(() => {
+      if (!disposed) reveal();
+    });
     resize();
     const attach = transport.attach(session.id, (frame, ack) => {
-      if (frame.type === "snapshot") {
-        terminal.reset();
+      if (frame.type === "geometry") {
+        terminal.write("", () => {
+          if (!disposed) resizeTo(frame);
+        });
+      } else if (frame.type === "snapshot") {
         setTruncated(frame.truncated);
-      }
-      if (frame.type === "snapshot" || frame.type === "output") {
-        terminal.write((frame.type === "snapshot" ? "\x1bc" : "") + frame.data, () => {
+        // Earlier output must be parsed before a snapshot resets the screen. Replay at the PTY's actual grid.
+        terminal.write("", () => {
+          if (disposed) return;
+          terminal.reset();
+          if (frame.size) resizeTo(frame.size);
+        });
+        terminal.write(frame.data, () => {
           if (disposed) return;
           ack(frame.sequence);
           if (!received.current) {
             received.current = true;
             setReady(true);
           }
+          resize();
+          view.present();
+        });
+      } else if (frame.type === "output") {
+        terminal.write(frame.data, () => {
+          if (!disposed) ack(frame.sequence);
         });
       }
     });
@@ -195,6 +337,10 @@ export function TerminalView({
     return () => {
       disposed = true;
       cancelAnimationFrame(scheduled);
+      clearTimeout(settle);
+      cancelAnimationFrame(paintFrame);
+      window.removeEventListener("resize", resize);
+      document.removeEventListener("visibilitychange", reveal);
       received.current = false;
       setReady(false);
       node.removeEventListener("focusin", focus);
@@ -203,27 +349,31 @@ export function TerminalView({
       data.dispose();
       results.dispose();
       sourceLinks.dispose();
+      stopBlockObserver();
       terminal.dispose();
       api.current = null;
     };
-  }, [session.id, transport]);
+  }, [fontsReady, session.id, transport]);
 
   useEffect(() => {
     const view = api.current;
     if (!view) return;
     view.terminal.options = {
       fontFamily: appearance.fontFamily,
-      fontSize: appearance.fontSize,
+      fontSize,
       lineHeight: appearance.lineHeight,
       scrollback: appearance.scrollback,
       theme: theme === "dark" ? dark : light,
+      minimumContrastRatio: theme === "dark" ? 3 : 4.5,
     };
     view.fit();
+    view.present();
   }, [
+    fontsReady,
     session.id,
     transport,
     appearance.fontFamily,
-    appearance.fontSize,
+    fontSize,
     appearance.lineHeight,
     appearance.scrollback,
     theme,
@@ -231,24 +381,60 @@ export function TerminalView({
 
   useEffect(() => {
     const view = api.current;
-    if (!appearance.webgl || !view) return;
+    if (!appearance.webgl || !allowWebgl || !view) return;
     let disposed = false;
     let release: (() => void) | undefined;
+    let observeCanvas: ResizeObserver | undefined;
+    let checkCanvas = 0;
     void import("@xterm/addon-webgl").then(
       ({ WebglAddon }) => {
         if (disposed) return;
         try {
           const addon = new WebglAddon();
           release = () => {
-            addon.dispose();
+            observeCanvas?.disconnect();
+            cancelAnimationFrame(checkCanvas);
+            view.webgl = null;
             setGpu(false);
+            if (api.current === view) {
+              addon.dispose();
+              view.fit();
+              view.present();
+            }
           };
           addon.onContextLoss(() => {
             release?.();
             release = undefined;
           });
           view.terminal.loadAddon(addon);
+          view.webgl = addon;
           setGpu(true);
+          const canvas = view.terminal.element?.querySelector<HTMLCanvasElement>(
+            ".xterm-screen > canvas:last-of-type",
+          );
+          if (canvas) {
+            const checkBackingSize = () => {
+              cancelAnimationFrame(checkCanvas);
+              checkCanvas = requestAnimationFrame(() => {
+                if (disposed || !release || !canvas.clientWidth || !canvas.clientHeight) return;
+                const ratio = window.devicePixelRatio;
+                const bounds = canvas.getBoundingClientRect();
+                // A stale device-pixel backing stretches glyphs despite correct CSS dimensions.
+                if (
+                  Math.abs(canvas.width - bounds.width * ratio) > Math.max(2, ratio) ||
+                  Math.abs(canvas.height - bounds.height * ratio) > Math.max(2, ratio)
+                ) {
+                  release();
+                  release = undefined;
+                }
+              });
+            };
+            observeCanvas = new ResizeObserver(checkBackingSize);
+            observeCanvas.observe(canvas, { box: "device-pixel-content-box" });
+            checkBackingSize();
+          }
+          view.fit();
+          view.present();
         } catch {
           release?.();
           release = undefined;
@@ -262,7 +448,7 @@ export function TerminalView({
       disposed = true;
       release?.();
     };
-  }, [appearance.webgl, session.id, transport]);
+  }, [allowWebgl, appearance.webgl, fontsReady, session.id, transport]);
 
   useEffect(() => {
     if (!request || request.id !== session.id) return;
@@ -294,7 +480,7 @@ export function TerminalView({
         void copy.catch((cause: unknown) => callbacks.current.onError(String(cause)));
       }
     }
-  }, [request, session.id]);
+  }, [fontsReady, request, session.id]);
 
   const runSearch = (value: string, previous = false) => {
     const options = {

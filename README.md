@@ -34,7 +34,7 @@ In the workspace, `Ctrl+T` opens a shell tab. On macOS, `⌘T` also opens a shel
 
 On macOS, press `⌘R` to rename the active tab. Type `exit` or press `Ctrl+D` on an empty shell prompt to close its pane. Its scrollback stays in Session history. Right-click a project and choose **Edit project** to change its label and mark.
 
-In **Settings → Launch presets**, open **Automatic session titles** for Codex, Antigravity, or Claude Code to find the native hook configuration. Once the provider has loaded the hook, Orbit uses the first prompt to title an unnamed session locally. Manual titles take priority.
+Orbit titles unnamed agent sessions from the first submitted prompt. On macOS and Linux, it reads Codex's local session record for that terminal. Orbit sets up local Antigravity and Claude Code naming hooks before starting their presets or a new shell with those CLIs on PATH. Existing hooks are preserved. Reopen an agent session that started before its hook was installed. Manual titles take priority. **Settings → Launch presets → Automatic session titles** has hook configuration for custom setups.
 
 Each project folder and linked Git worktree has its own terminal tabs and splits. Use the arrows above the sidebar or `⌘⌥←` and `⌘⌥→` to revisit workspaces. Use `⌘⇧[` and `⌘⇧]` to cycle tabs within the current workspace.
 

@@ -16,7 +16,7 @@ import {
   GitFileTarget,
   Layout,
   Preferences,
-  PromptTitle,
+  TerminalHookEvent,
   ProjectPatch,
   QuickCommandInput,
   SessionPatch,
@@ -27,7 +27,24 @@ import {
   CreateTerminalSessionRequest,
   TerminalPreset,
 } from "@orbit/contracts/domain";
+import {
+  ArchiveSessionRequest,
+  CreateChecklistItemRequest,
+  CreateTaskFromSessionRequest,
+  CreateTaskNoteRequest,
+  CreateTaskRequest,
+  CreateWorkflowStateRequest,
+  LinkTaskSessionRequest,
+  ReorderWorkflowStatesRequest,
+  ResumeSessionRequest,
+  StartTaskSessionRequest,
+  UnlinkTaskSessionRequest,
+  UpdateChecklistItemRequest,
+  UpdateTaskRequest,
+  UpdateWorkflowStateRequest,
+} from "@orbit/contracts/tasks";
 import { AdeFailure, fail } from "./failure.ts";
+import { createTaskService } from "./tasks.ts";
 import type { TerminalManager } from "./terminals.ts";
 import { terminalSocket } from "./transport.ts";
 import type { createWorkspace } from "./workspace.ts";
@@ -88,7 +105,10 @@ export function makeRoutes(
   terminals: TerminalManager,
   ports: ReadonlySet<string>,
   webDir: string,
+  tasks?: ReturnType<typeof createTaskService>,
 ) {
+  const taskService = tasks;
+  const requireTasks = () => taskService ?? fail("Task service is unavailable", 503);
   const mutex = Semaphore.makeUnsafe(1);
   const operation = <A>(work: () => A | Promise<A>) =>
     Effect.tryPromise({
@@ -139,8 +159,8 @@ export function makeRoutes(
       }),
     ),
     route("GET", "/api/state", () => mutex.withPermit(operation(workspace.state))),
-    input("POST", "/api/hooks/prompt-title", PromptTitle, (_, data) =>
-      terminals.setPromptTitle(data.sessionId, data.token, data.title),
+    input("POST", "/api/hooks/prompt-title", TerminalHookEvent, (_, data) =>
+      terminals.applyHookEvent(data),
     ),
     route("GET", "/api/projects", () => operation(workspace.projects)),
     input("POST", "/api/projects", CreateProjectRequest, (_, data) =>
@@ -156,12 +176,78 @@ export function makeRoutes(
       workspace.createSession(data),
     ),
     input("PATCH", "/api/sessions/:id", SessionPatch, workspace.patchSession),
+    route("POST", "/api/sessions/:id/open", (_, id) => operation(() => workspace.openSession(id))),
+    route("POST", "/api/sessions/:id/stop", (_, id) => operation(() => workspace.stopSession(id))),
+    input("POST", "/api/sessions/:id/archive", ArchiveSessionRequest, (id, data) =>
+      workspace.archiveSession(id, data.archived),
+    ),
+    input("POST", "/api/sessions/:id/resume", ResumeSessionRequest, (id, data) =>
+      workspace.resumeSession(id, {
+        ...(data.allowConcurrent !== undefined ? { allowConcurrent: data.allowConcurrent } : {}),
+        ...(data.nativeSessionId !== undefined ? { nativeSessionId: data.nativeSessionId } : {}),
+      }),
+    ),
+    input("POST", "/api/sessions/:id/create-task", CreateTaskFromSessionRequest, (id, data) =>
+      requireTasks().createTaskFromSession(id, data),
+    ),
     route("POST", "/api/sessions/:id/restart", (_, id) => operation(() => workspace.restart(id))),
     input("DELETE", "/api/sessions/:id", Confirmation, (id, data) =>
       workspace.closeSession(id, data.confirmed),
     ),
     route("POST", "/api/sessions/close-exited", (request) =>
       operation(() => workspace.closeExited(url(request).searchParams.get("project") ?? undefined)),
+    ),
+    route("GET", "/api/providers", () =>
+      operation(async () => ({ providers: await workspace.providers() })),
+    ),
+    route("GET", "/api/tasks", (request) =>
+      operation(() => requireTasks().list(url(request).searchParams.get("projectId") ?? undefined)),
+    ),
+    input("POST", "/api/tasks", CreateTaskRequest, (_, data) => requireTasks().create(data)),
+    input("POST", "/api/tasks/states", CreateWorkflowStateRequest, (_, data) =>
+      requireTasks().addState(data),
+    ),
+    input("PUT", "/api/tasks/states/reorder", ReorderWorkflowStatesRequest, (_, data) =>
+      requireTasks().reorderStates(data.ids),
+    ),
+    input("PATCH", "/api/tasks/states/:id", UpdateWorkflowStateRequest, (id, data) =>
+      requireTasks().updateState(id, data),
+    ),
+    route("DELETE", "/api/tasks/states/:id", (_, id) =>
+      operation(() => requireTasks().deleteState(id)),
+    ),
+    route("GET", "/api/tasks/:id", (_, id) => operation(() => requireTasks().get(id))),
+    input("PATCH", "/api/tasks/:id", UpdateTaskRequest, (id, data) =>
+      requireTasks().update(id, data),
+    ),
+    route("DELETE", "/api/tasks/:id", (_, id) => operation(() => requireTasks().remove(id))),
+    input("POST", "/api/tasks/:id/checks", CreateChecklistItemRequest, (id, data) =>
+      requireTasks().addCheck(id, data.text),
+    ),
+    route("PATCH", "/api/tasks/:id/checks/:checkId", (request, id) =>
+      Effect.gen(function* () {
+        const { checkId = "" } = yield* HttpRouter.params;
+        const data = yield* body(request, UpdateChecklistItemRequest);
+        return yield* operation(() => requireTasks().updateCheck(id, checkId, data));
+      }),
+    ),
+    route("DELETE", "/api/tasks/:id/checks/:checkId", (_, id) =>
+      Effect.gen(function* () {
+        const { checkId = "" } = yield* HttpRouter.params;
+        return yield* operation(() => requireTasks().deleteCheck(id, checkId));
+      }),
+    ),
+    input("POST", "/api/tasks/:id/notes", CreateTaskNoteRequest, (id, data) =>
+      requireTasks().addNote(id, data.text),
+    ),
+    input("POST", "/api/tasks/:id/sessions", StartTaskSessionRequest, (id, data) =>
+      requireTasks().startSession(id, data),
+    ),
+    input("POST", "/api/tasks/:id/sessions/link", LinkTaskSessionRequest, (id, data) =>
+      requireTasks().linkSession(id, data.sessionId),
+    ),
+    input("POST", "/api/tasks/:id/sessions/unlink", UnlinkTaskSessionRequest, (id, data) =>
+      requireTasks().unlinkSession(id, data.sessionId),
     ),
     route("GET", "/api/projects/:id/layout", (request, id) =>
       // A renderer can reload while its last layout write is still committing.

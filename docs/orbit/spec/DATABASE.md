@@ -2,15 +2,24 @@
 
 ## Local database (`apps/server` — Node `node:sqlite`, WAL + foreign keys)
 
-- **Implemented Phase 00 (migration v1):**
+- **Implemented Phase 00–01 (migrations v1–v10, additive):**
   - `schema_migrations(version, applied_at)`
-  - `projects(id, name, repo_path, created_at)`
-  - `terminal_sessions(id, project_id, title, preset, command, cwd, worktree_path, branch, status, exit_code, linked_task_id, created_at, updated_at)` + index `idx_terminal_sessions_project_updated`
-- **Planned Phase 01–02:**
-  - `project_layouts(project_id, layout_json, updated_at)` (serialized `SplitLayoutNode`)
-  - `terminal_snapshots(session_id, sequence, data, truncated, updated_at)` (bounded scrollback snapshot)
-  - `local_worktrees(id, project_id, path, branch, created_at)`
-  - `preferences`, `sync_outbox`, `sync_cursors`
+  - `projects(id, name, repo_path, created_at, pinned, archived, position, appearance)`
+  - `terminal_sessions(id, project_id, title, preset, command, cwd, worktree_path, branch, status, exit_code, linked_task_id, created_at, updated_at, pinned, position, notes, next_action, error, revision, resume_id, title_mode, is_agent_session, archived, last_used_at, native_session_id, native_session_source)` + indexes `idx_terminal_sessions_project_updated`, `idx_terminal_sessions_linked_task`, `idx_terminal_sessions_archived`
+  - `workspace_layouts(project_id, worktree_path, data)` (serialized `Layout` with recursive `SplitLayoutNode` tabs)
+  - `terminal_snapshots(session_id, sequence, data, truncated, cols, rows)` (bounded scrollback snapshot)
+  - `quick_commands(id, project_id, label, command)`
+  - `preferences(key, data)`
+  - `local_worktrees(project_id, data)` (optional worktrees; never required for Tasks or Agent Sessions)
+  - `task_counters(key, next_value)` (monotonic `ORB-N` IDs)
+  - `task_workflow_states(id, name, color, symbol, position, is_default, is_closed, created_at)` (seeded with `Backlog`, `Todo`, `In progress`, `Review`, `Done` + user-defined states)
+  - `tasks(id, project_id, title, description, status, priority, assignee, label, due_date, blocked, block_reason, next_action, position, created_at, updated_at)` + index `idx_tasks_project_status`
+  - `task_checklist_items(id, task_id, text, done, position)`
+  - `task_notes(id, task_id, text, created_at)`
+  - `task_activity(id, task_id, kind, text, created_at)`
+- **Planned Phase 02:**
+  - `sync_outbox`, `sync_cursors` (metadata-only sync with `@orbit/api`)
+- Deleting a task unlinks `terminal_sessions.linked_task_id` (`SET NULL` in transaction) and never deletes Agent Sessions. Archiving a session sets `archived = 1` while retaining history and `native_session_id`.
 - Credentials live strictly in OS-backed secure storage.
 
 ## Central database (`apps/api` — PostgreSQL via `@effect/sql-pg`)

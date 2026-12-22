@@ -16,7 +16,7 @@ import {
   sessionPreset,
   ContextActions,
   openKeyboardContext,
-  StatusDot,
+  SessionStatus,
   type ActionItem,
 } from "./chrome.tsx";
 import { ResizeHandle } from "./resize.tsx";
@@ -30,6 +30,8 @@ type Shared = {
   connection: ConnectionState;
   transport: TerminalTransport;
   appearance: Preferences;
+  paneFontSizes: Readonly<Partial<Record<string, number>>>;
+  allowWebgl: boolean;
   theme: "dark" | "light";
   request: ViewRequest | null;
   keys: (action: ShortcutAction) => string;
@@ -144,11 +146,12 @@ function Pane({ id, session, shared }: { id: string; session: LocalSession; shar
           }}
           onDragEnd={() => setZone(null)}
           onClick={(event) => {
-            if (event.target === event.currentTarget) shared.onView(session, "focus");
+            if (event.target instanceof Element && !event.target.closest("button, input"))
+              shared.onView(session, "focus");
           }}
         >
           <span className="pane-lead" title={presetName[sessionPreset(session)]}>
-            <StatusDot status={session.status} />
+            <SessionStatus session={session} />
             <PresetIcon preset={sessionPreset(session)} />
           </span>
           {editing ? (
@@ -211,6 +214,8 @@ function Pane({ id, session, shared }: { id: string; session: LocalSession; shar
           transport={shared.transport}
           connection={shared.connection}
           appearance={shared.appearance}
+          fontSize={shared.paneFontSizes[id] ?? shared.appearance.fontSize}
+          allowWebgl={shared.allowWebgl}
           theme={shared.theme}
           request={shared.request}
           onFocus={() => shared.onFocus(id)}

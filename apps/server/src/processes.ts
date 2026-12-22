@@ -4,8 +4,9 @@ import { execFile } from "node:child_process";
 import { delimiter, isAbsolute, join } from "node:path";
 import { promisify } from "node:util";
 import { setTimeout as delay } from "node:timers/promises";
-import type { Preferences } from "@orbit/contracts/ade";
-import type { TerminalPreset, TerminalResume } from "@orbit/contracts/domain";
+import { presetLabels, type Preferences } from "@orbit/contracts/ade";
+import type { TerminalAgent, TerminalPreset, TerminalResume } from "@orbit/contracts/domain";
+import type { ProviderCapability } from "@orbit/contracts/tasks";
 import type { IPty } from "node-pty";
 
 const exec = promisify(execFile);
@@ -13,11 +14,17 @@ export const shell = () =>
   process.env.SHELL ||
   (process.platform === "win32" ? process.env.ComSpec || "cmd.exe" : "/bin/sh");
 
+export type LaunchOptions = {
+  readonly initialPrompt?: string | undefined;
+  readonly assignedSessionId?: string | undefined;
+};
+
 export function launchConfig(
   preferences: Preferences,
   preset: TerminalPreset,
   command?: string | null,
   resume?: TerminalResume,
+  options?: LaunchOptions,
 ) {
   const config = preferences.presets[preset];
   const executable =
@@ -27,16 +34,168 @@ export function launchConfig(
       : preset === "antigravity"
         ? "agy"
         : preset);
-  if (preset === "codex" && resume)
-    return { executable, args: [...config.args, "resume", ...(resume.id ? [resume.id] : [])] };
-  if (preset === "antigravity" && resume?.id)
-    return { executable, args: [...config.args, "--conversation", resume.id] };
+  const prompt = options?.initialPrompt?.trim() || "";
+  if (preset === "codex" && resume) {
+    return {
+      executable,
+      args: [
+        ...config.args,
+        "resume",
+        ...(resume.id ? [resume.id] : []),
+        ...(prompt ? [prompt] : []),
+      ],
+    };
+  }
+  if (preset === "antigravity" && resume?.id) {
+    return {
+      executable,
+      args: [
+        ...config.args,
+        "--conversation",
+        resume.id,
+        ...(prompt ? ["--prompt-interactive", prompt] : []),
+      ],
+    };
+  }
+  if (preset === "claude" && resume?.id) {
+    return {
+      executable,
+      args: [...config.args, "--resume", resume.id, ...(prompt ? [prompt] : [])],
+    };
+  }
+  if (preset === "opencode" && resume?.id) {
+    return {
+      executable,
+      args: [...config.args, "--session", resume.id, ...(prompt ? ["--prompt", prompt] : [])],
+    };
+  }
+  if (preset === "codex") {
+    return { executable, args: [...config.args, ...(prompt ? [prompt] : [])] };
+  }
+  if (preset === "claude") {
+    const args = [...config.args];
+    if (
+      options?.assignedSessionId &&
+      !args.some((arg) => arg === "--session-id" || arg.startsWith("--session-id="))
+    ) {
+      args.push("--session-id", options.assignedSessionId);
+    }
+    if (prompt) args.push(prompt);
+    return { executable, args };
+  }
+  if (preset === "antigravity") {
+    return {
+      executable,
+      args: [...config.args, ...(prompt ? ["--prompt-interactive", prompt] : [])],
+    };
+  }
+  if (preset === "opencode") {
+    return {
+      executable,
+      args: [...config.args, ...(prompt ? ["--prompt", prompt] : [])],
+    };
+  }
   if (preset !== "custom" || !command?.trim()) return { executable, args: Array.from(config.args) };
   const windows = process.platform === "win32";
   return {
     executable,
     args: [...config.args, ...(windows ? ["/d", "/s", "/c"] : ["-c"]), command],
   };
+}
+
+const providerMeta: Readonly<
+  Record<
+    TerminalAgent,
+    Omit<ProviderCapability, "provider" | "label" | "executable" | "resolved" | "available">
+  >
+> = {
+  codex: {
+    supportsInitialPrompt: true,
+    supportsExactResume: true,
+    supportsAssignedSessionId: false,
+    supportsResumePicker: true,
+    resumeNote: "Resumes exact rollout UUID via `codex resume <id>`.",
+  },
+  claude: {
+    supportsInitialPrompt: true,
+    supportsExactResume: true,
+    supportsAssignedSessionId: true,
+    supportsResumePicker: true,
+    resumeNote: "Assigns `--session-id <uuid>` on launch; resumes via `claude --resume <id>`.",
+  },
+  antigravity: {
+    supportsInitialPrompt: true,
+    supportsExactResume: true,
+    supportsAssignedSessionId: false,
+    supportsResumePicker: false,
+    resumeNote: "Captures conversation UUID from hook; resumes via `agy --conversation <id>`.",
+  },
+  opencode: {
+    supportsInitialPrompt: true,
+    supportsExactResume: true,
+    supportsAssignedSessionId: false,
+    supportsResumePicker: false,
+    resumeNote: "Verifies session exists before resuming via `opencode --session <id>`.",
+  },
+};
+
+export async function providerCapabilities(
+  preferences: Preferences,
+): Promise<ReadonlyArray<ProviderCapability>> {
+  const list: ReadonlyArray<TerminalAgent> = ["codex", "claude", "antigravity", "opencode"];
+  return Promise.all(
+    list.map(async (provider) => {
+      const { executable } = launchConfig(preferences, provider);
+      const resolved = await findExecutable(executable);
+      return {
+        provider,
+        label: presetLabels[provider],
+        executable,
+        resolved,
+        available: Boolean(resolved),
+        ...providerMeta[provider],
+      };
+    }),
+  );
+}
+
+export async function listOpencodeSessionIds(
+  executable: string,
+  cwd: string,
+): Promise<ReadonlyArray<string> | null> {
+  try {
+    const { stdout } = await exec(
+      executable,
+      ["session", "list", "--format", "json", "-n", "100"],
+      {
+        cwd,
+        timeout: 3000,
+        maxBuffer: 512 * 1024,
+        env: terminalEnv(),
+      },
+    );
+    const parsed: unknown = JSON.parse(stdout);
+    if (!Array.isArray(parsed)) return null;
+    return parsed
+      .map((entry) =>
+        entry && typeof entry === "object" && "id" in entry && typeof entry.id === "string"
+          ? entry.id
+          : null,
+      )
+      .filter((id): id is string => Boolean(id));
+  } catch {
+    return null;
+  }
+}
+
+export async function verifyOpencodeSessionExists(
+  executable: string,
+  cwd: string,
+  sessionId: string,
+): Promise<"exists" | "missing" | "unknown"> {
+  const ids = await listOpencodeSessionIds(executable, cwd);
+  if (ids === null) return "unknown";
+  return ids.includes(sessionId) ? "exists" : "missing";
 }
 
 export async function findExecutable(executable: string) {

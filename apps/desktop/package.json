@@ -5,7 +5,7 @@
   "type": "module",
   "main": "src/main.ts",
   "scripts": {
-    "dev": "electron src/main.ts",
+    "dev": "node scripts/dev.mjs",
     "build": "node --check src/main.ts && node --check src/preload.cjs"
   },
   "dependencies": {

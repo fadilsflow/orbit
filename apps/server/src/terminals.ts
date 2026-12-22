@@ -5,17 +5,31 @@ import * as NodePty from "node-pty";
 import type { IPty } from "node-pty";
 import { randomUUID } from "node:crypto";
 import { titleFromPrompt } from "./prompt-title.ts";
-import type { LocalSession, TerminalAgent } from "@orbit/contracts/ade";
-import type { TerminalClientFrame, TerminalServerFrame } from "@orbit/contracts/domain";
+import type { LocalSession, TerminalHookEvent, TerminalAgent } from "@orbit/contracts/ade";
+import type {
+  AgentActivity,
+  TerminalClientFrame,
+  TerminalServerFrame,
+} from "@orbit/contracts/domain";
+import { programActivity, statusQueryReply } from "./agent-activity.ts";
 import { fail } from "./failure.ts";
 import {
   findExecutable,
   launchConfig,
+  listOpencodeSessionIds,
   stopProcessTree,
   terminalDirectory,
   terminalEnv,
 } from "./processes.ts";
 import type { LocalStore, Snapshot } from "./storage.ts";
+import { basename } from "node:path";
+import { readCodexSessions } from "./codex-prompt.ts";
+import {
+  claudePromptArgs,
+  ensureAntigravityPromptHook,
+  ensureClaudePromptHook,
+} from "./managed-prompt-hook.ts";
+import { scopedTerminalDirectory } from "./git.ts";
 import { inspectTerminalAgents } from "./terminal-agents.ts";
 
 const FRAME_BYTES = 64 * 1024;
@@ -55,6 +69,7 @@ function createRunning(
     truncated: initial?.truncated ?? false,
     received: 0,
     pending: "",
+    resize: undefined as { cols: number; rows: number } | undefined,
     writing: false,
     paused: false,
     dirty: false,
@@ -67,29 +82,124 @@ function createRunning(
     ended: false,
     hasInput: false,
     agent: undefined as TerminalAgent | undefined,
+    observedPid: undefined as number | undefined,
+    agentActivity: undefined as
+      | { agent: TerminalAgent; value: AgentActivity; source: "hook" | "osc" | "rollout" }
+      | undefined,
   };
 }
 
-export function createTerminalManager(store: LocalStore, port = 4170) {
+export function createTerminalManager(store: LocalStore, port = 4170, autoHooks = true) {
   const running = new Map<string, Running>();
   const subscriptions = new Map<string, Map<Send, Subscription>>();
+  const activitySubscribers = new Set<Send>();
   const starting = new Set<string>();
   let closing = false;
   let inspecting = false;
   let inspectionFailed = false;
 
+  const managedHooks = new Map<"claude" | "antigravity", Promise<boolean>>();
+  function preparePromptHook(agent: "claude" | "antigravity") {
+    if (!autoHooks) return Promise.resolve(false);
+    const previous = managedHooks.get(agent);
+    if (previous) return previous;
+    const available = agent === "claude" ? "claude" : "agy";
+    const prepared = findExecutable(available)
+      .then(async (file) => {
+        if (!file) return false;
+        if (agent === "claude") await ensureClaudePromptHook();
+        else await ensureAntigravityPromptHook();
+        return true;
+      })
+      .catch(() => {
+        console.warn(
+          `Could not configure ${agent} session hooks. Existing hook settings were preserved.`,
+        );
+        return false;
+      });
+    managedHooks.set(agent, prepared);
+    return prepared;
+  }
+
+  function publishActivity(
+    id: string,
+    live: Running,
+    agent: TerminalAgent,
+    value: AgentActivity | null,
+    source: "hook" | "osc" | "rollout",
+  ) {
+    const previous = live.agentActivity;
+    if (source === "rollout" && previous?.source === "osc") return;
+    if (value === null && !previous) return;
+    live.agentActivity = value ? { agent, value, source } : undefined;
+    if (previous?.agent === agent && previous.value === value) return;
+    for (const send of activitySubscribers)
+      send({ type: "agent-activity", sessionId: id, agent, activity: value });
+  }
+
   async function refreshAgents() {
     if (inspecting || closing || !running.size) return;
     inspecting = true;
-    const active = [...running.values()].filter((live) => !live.ended);
+    const active = [...running].filter(([, live]) => !live.ended);
     try {
-      const agents = await inspectTerminalAgents(new Set(active.map((live) => live.pty.pid)));
-      for (const live of active) live.agent = agents.get(live.pty.pid);
+      const agents = await inspectTerminalAgents(new Set(active.map(([, live]) => live.pty.pid)));
+      const codex = new Map<
+        number,
+        {
+          id: string;
+          live: Running;
+          cwd: string;
+          writers: ReadonlyArray<number>;
+          wantTitle: boolean;
+        }
+      >();
+      for (const [id, live] of active) {
+        if (live.ended) continue;
+        const found = agents.get(live.pty.pid);
+        if (
+          live.agentActivity &&
+          ((live.observedPid && found?.pid !== live.observedPid) ||
+            (found && found.agent !== live.agentActivity.agent))
+        ) {
+          publishActivity(id, live, live.agentActivity.agent, null, "osc");
+        }
+        live.observedPid = found?.pid;
+        live.agent = found?.agent;
+        if (found?.agent) {
+          const current = store.getSession(id);
+          if (current && !current.isAgentSession) {
+            store.upsertSession({ ...current, isAgentSession: true });
+          }
+        }
+        if (found?.agent !== "codex") continue;
+        const current = store.getSession(id);
+        if (
+          current &&
+          (current.titleMode === "default" ||
+            !current.nativeSessionId ||
+            live.agentActivity?.source !== "osc")
+        )
+          codex.set(found.pid, {
+            id,
+            live,
+            cwd: current.cwd,
+            writers: found.writers,
+            wantTitle: current.titleMode === "default",
+          });
+      }
       inspectionFailed = false;
+      const sessions = await readCodexSessions(codex);
+      for (const [pid, { title, activity, nativeSessionId }] of sessions) {
+        const target = codex.get(pid);
+        if (!target || target.live.ended || running.get(target.id) !== target.live) continue;
+        if (nativeSessionId) persistNativeSessionId(target.id, nativeSessionId, "detected");
+        if (title) publishPromptTitle(target.id, title);
+        if (activity) publishActivity(target.id, target.live, "codex", activity, "rollout");
+      }
     } catch (cause) {
       if (!inspectionFailed) console.error("Could not detect Orbit terminal agents", cause);
       inspectionFailed = true;
-      for (const live of active) live.agent = undefined;
+      for (const [, live] of active) live.agent = undefined;
     } finally {
       inspecting = false;
     }
@@ -136,7 +246,12 @@ export function createTerminalManager(store: LocalStore, port = 4170) {
       data = "";
       live.truncated = true;
     }
-    return { data, sequence: live.sequence, truncated: live.truncated };
+    return {
+      data,
+      sequence: live.sequence,
+      truncated: live.truncated,
+      size: { cols: live.cols, rows: live.rows },
+    };
   }
 
   function persist(id: string, live: Running) {
@@ -193,6 +308,18 @@ export function createTerminalManager(store: LocalStore, port = 4170) {
     live.flushTimer = undefined;
     if (live.writing) return;
     if (!live.pending) {
+      const resize = live.resize;
+      live.resize = undefined;
+      if (resize && !live.ended && (live.cols !== resize.cols || live.rows !== resize.rows)) {
+        // Apply the new grid between PTY output batches, including for remote renderers.
+        live.screen.resize(resize.cols, resize.rows);
+        live.cols = resize.cols;
+        live.rows = resize.rows;
+        for (const sub of subscriptions.get(id)?.values() ?? [])
+          if (!sub.waiting) sub.send({ type: "geometry", sessionId: id, ...resize });
+        live.pty.resize(resize.cols, resize.rows);
+        live.dirty = true;
+      }
       live.drain?.();
       return;
     }
@@ -227,7 +354,8 @@ export function createTerminalManager(store: LocalStore, port = 4170) {
         live.pty.resume();
         live.paused = false;
       }
-      if (live.pending.length >= FRAME_BYTES || live.ended) flush(id, live);
+      if (live.pending.length >= FRAME_BYTES || live.ended || (!live.pending && live.resize))
+        flush(id, live);
       else if (live.pending) scheduleFlush(id, live);
       else live.drain?.();
     });
@@ -249,6 +377,7 @@ export function createTerminalManager(store: LocalStore, port = 4170) {
   function finish(id: string, live: Running, code: number | null, signal?: number) {
     if (live.ended) return;
     live.ended = true;
+    if (live.agentActivity) publishActivity(id, live, live.agentActivity.agent, null, "osc");
     live.drain = () => {
       live.drain = undefined;
       try {
@@ -269,28 +398,58 @@ export function createTerminalManager(store: LocalStore, port = 4170) {
     flush(id, live);
   }
 
-  async function spawn(session: LocalSession, cols = 100, rows = 30) {
+  async function spawn(
+    session: LocalSession,
+    cols = 100,
+    rows = 30,
+    options?: {
+      readonly initialPrompt?: string | undefined;
+      readonly assignedSessionId?: string | undefined;
+      readonly presetOverride?: LocalSession["preset"] | undefined;
+      readonly resumeOverride?: LocalSession["resume"] | undefined;
+    },
+  ) {
     if (closing) fail("Orbit runtime is shutting down", 503);
     if (running.has(session.id) || starting.has(session.id))
       fail("Session is already running", 409);
     if (running.size + starting.size >= 32) fail("Orbit supports up to 32 live terminals", 409);
     starting.add(session.id);
     const { id } = session;
+    const effectivePreset = options?.presetOverride ?? session.preset;
+    const effectiveResume = options?.resumeOverride ?? session.resume;
     try {
       const preferences = store.getPreferences();
       const { executable, args } = launchConfig(
         preferences,
-        session.preset,
+        effectivePreset,
         session.command,
-        session.resume,
+        effectiveResume,
+        {
+          initialPrompt: options?.initialPrompt,
+          assignedSessionId: options?.assignedSessionId,
+        },
       );
       const file = await findExecutable(executable);
       if (!file) return fail(`Executable not found on PATH: ${executable}`, 422);
+      const program = basename(file).replace(/\.exe$/i, "");
+      let launchArgs = args;
+      if (effectivePreset === "shell") {
+        await Promise.all([preparePromptHook("claude"), preparePromptHook("antigravity")]);
+      } else if (effectivePreset === "antigravity" && ["agy", "antigravity"].includes(program)) {
+        await preparePromptHook("antigravity");
+      } else if (effectivePreset === "claude" && program === "claude") {
+        const installed = await preparePromptHook("claude");
+        if (!installed) launchArgs = claudePromptArgs(args);
+      }
+      const priorOpencodeIds =
+        effectivePreset === "opencode" && !session.nativeSessionId && !effectiveResume?.id
+          ? await listOpencodeSessionIds(file, session.cwd)
+          : null;
       if (closing) fail("Orbit runtime is shutting down", 503);
       cols = boundedSize(cols, 100, 400);
       rows = boundedSize(rows, 30, 160);
       const promptToken = randomUUID();
-      const pty = NodePty.spawn(file, args, {
+      const pty = NodePty.spawn(file, launchArgs, {
         name: "xterm-256color",
         cwd: session.cwd,
         cols,
@@ -305,6 +464,26 @@ export function createTerminalManager(store: LocalStore, port = 4170) {
       const history = store.getSnapshot(id);
       const live = createRunning(pty, history, cols, rows, preferences.scrollback, promptToken);
       running.set(id, live);
+      const presetAgent =
+        session.preset === "shell" || session.preset === "custom" ? undefined : session.preset;
+      let replaying = Boolean(history?.data);
+      live.screen.parser.registerOscHandler(7501, (body) => {
+        if (live.ended || replaying) return true;
+        const report = programActivity(
+          body,
+          live.agent ?? presetAgent ?? live.agentActivity?.agent,
+        );
+        if (report?.type === "query") live.pty.write(statusQueryReply);
+        else if (report?.type === "report")
+          publishActivity(id, live, report.agent, report.activity, "osc");
+        else if (report?.type === "idle" && live.agentActivity?.source === "osc") {
+          if (live.agentActivity.value === "working")
+            publishActivity(id, live, report.agent, "done", "osc");
+          else if (live.agentActivity.value === "waiting")
+            publishActivity(id, live, report.agent, null, "osc");
+        }
+        return true;
+      });
       setStatus(id, "running", null);
       pty.onData((data) => {
         if (live.ended) return;
@@ -328,10 +507,26 @@ export function createTerminalManager(store: LocalStore, port = 4170) {
         finish(id, live, exitCode, signal);
       });
       activity(id, live);
+      if (priorOpencodeIds !== null) {
+        const probe = setTimeout(() => {
+          void (async () => {
+            const current = store.getSession(id);
+            if (!current || current.nativeSessionId) return;
+            const after = await listOpencodeSessionIds(file, session.cwd);
+            if (!after) return;
+            const added = after.filter((entry) => !priorOpencodeIds.includes(entry));
+            if (added.length === 1 && added[0]) persistNativeSessionId(id, added[0], "detected");
+          })();
+        }, 4000);
+        probe.unref();
+      }
       // A fresh process starts on a clean screen while leaving its prior output in scrollback.
       if (history?.data) {
         live.writing = true;
+        if (history.size) live.screen.resize(history.size.cols, history.size.rows);
         live.screen.write(history.data + "\r\n\x1b[0m", () => {
+          replaying = false;
+          live.screen.resize(cols, rows);
           live.writing = false;
           for (const sub of subscriptions.get(id)?.values() ?? []) replay(id, sub);
           flush(id, live);
@@ -394,12 +589,38 @@ export function createTerminalManager(store: LocalStore, port = 4170) {
     const cols = boundedSize(value.cols, 0, 400);
     const rows = boundedSize(value.rows, 0, 160);
     if (!cols || !rows) return fail("Invalid terminal dimensions");
-    if (live.cols === cols && live.rows === rows) return;
-    live.pty.resize(cols, rows);
-    live.cols = cols;
-    live.rows = rows;
-    live.screen.resize(cols, rows);
-    live.dirty = true;
+    live.resize = { cols, rows };
+    flush(id, live);
+  }
+
+  function persistNativeSessionId(
+    id: string,
+    nativeSessionId: string,
+    source: "assigned" | "detected" | "manual",
+  ) {
+    if (!/^[a-zA-Z0-9_-]{8,128}$/.test(nativeSessionId)) return;
+    const session = store.getSession(id);
+    if (!session || session.nativeSessionId) return;
+    store.upsertSession({
+      ...session,
+      isAgentSession: true,
+      nativeSessionId,
+      nativeSessionSource: source,
+    });
+  }
+
+  function publishPromptTitle(id: string, title: string) {
+    const session = store.getSession(id);
+    if (session?.titleMode !== "default") return;
+    store.upsertSession({ ...session, title, titleMode: "prompt" });
+    for (const { send } of subscriptions.get(id)?.values() ?? [])
+      send({
+        type: "status",
+        sessionId: id,
+        status: session.status,
+        exitCode: session.exitCode,
+        title,
+      });
   }
 
   return {
@@ -407,31 +628,51 @@ export function createTerminalManager(store: LocalStore, port = 4170) {
     stop,
     frame,
     count: () => running.size,
-    setPromptTitle: (id: string, token: string, raw: string) => {
+    applyHookEvent: async ({
+      sessionId: id,
+      token,
+      title: raw,
+      provider,
+      cwd,
+      activity,
+      nativeSessionId,
+    }: typeof TerminalHookEvent.Type) => {
       const live = running.get(id);
       if (!live || live.ended || token !== live.promptToken)
         return fail("Terminal hook is outside the active session", 403);
       const session = store.getSession(id);
-      if (session?.titleMode !== "default") return;
-      const title = raw.length <= 128 ? titleFromPrompt(raw) : undefined;
-      if (!title) return;
-      store.upsertSession({ ...session, title, titleMode: "prompt" });
-      for (const { send } of subscriptions.get(id)?.values() ?? [])
-        send({
-          type: "status",
-          sessionId: id,
-          status: session.status,
-          exitCode: session.exitCode,
-          title,
-        });
+      if (!session) return fail("Terminal session not found", 404);
+      if ((activity !== undefined || nativeSessionId !== undefined) && !provider)
+        return fail("Agent event requires a provider", 400);
+      if (provider) {
+        const agent =
+          live.agent ??
+          (session.preset === provider
+            ? provider
+            : (await inspectTerminalAgents(new Set([live.pty.pid]))).get(live.pty.pid)?.agent);
+        if (agent !== provider) return fail("Terminal hook does not match the active agent", 403);
+        if (cwd) {
+          const project = store.getProject(session.projectId);
+          if (!project) return fail("Project not found", 404);
+          await scopedTerminalDirectory(session.worktreePath ?? project.repoPath, cwd);
+        }
+      }
+      if (live.ended || running.get(id) !== live) return;
+      if (provider && nativeSessionId) persistNativeSessionId(id, nativeSessionId, "detected");
+      if (provider && activity !== undefined) publishActivity(id, live, provider, activity, "hook");
+      const title = raw && raw.length <= 128 ? titleFromPrompt(raw) : undefined;
+      if (title && session.titleMode === "default") publishPromptTitle(id, title);
     },
-    agent: (id: string) => running.get(id)?.agent,
+    agent: (id: string) => running.get(id)?.agent ?? running.get(id)?.agentActivity?.agent,
+    activity: (id: string) => running.get(id)?.agentActivity?.value,
+    subscribeActivity: (send: Send) => activitySubscribers.add(send),
     directory: (id: string) => {
       const live = running.get(id);
       return live && !live.ended ? terminalDirectory(live.pty.pid) : Promise.resolve(null);
     },
     busy: (id: string) => running.has(id) || starting.has(id),
     disconnect: (send: Send) => {
+      activitySubscribers.delete(send);
       for (const [id, all] of subscriptions) {
         all.delete(send);
         if (!all.size) subscriptions.delete(id);

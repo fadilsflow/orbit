@@ -40,7 +40,7 @@ export function migrateShortcuts(saved: Readonly<Record<string, string>>) {
 
 export const validChord = (chord: string) =>
   chord === "" ||
-  /^(?:(?:Mod|Ctrl)\+(?:Alt\+)?|Alt\+)(?:Shift\+)?(?:[A-Z0-9[\]]|Arrow(?:Left|Right|Up|Down)|Enter|Backspace|Tab|PageUp|PageDown)$/.test(
+  /^(?:(?:Mod|Ctrl)\+(?:Alt\+)?|Alt\+)(?:Shift\+)?(?:[A-Z0-9[\],]|Arrow(?:Left|Right|Up|Down)|Enter|Backspace|Tab|PageUp|PageDown)$/.test(
     chord,
   );
 

@@ -14,6 +14,8 @@ import { useState } from "react";
 import { ProjectAppearanceField, projectInitials } from "./project-appearance.tsx";
 import { Field, FormModal, formText, presetName } from "./chrome.tsx";
 
+export type ZoomStep = -1 | 0 | 1;
+
 export type LaunchRequest = {
   project: LocalProject;
   path: string | null;
@@ -38,15 +40,25 @@ export type Overlay =
       title: string;
       description: string;
       label: string;
+      focusSubmit?: boolean;
       run: () => Promise<unknown>;
     };
 
 declare global {
   interface Window {
     orbitDesktop?: {
+      platform?: string;
       chooseFolder: () => Promise<string | null>;
       pasteTerminal?: () => Promise<void>;
       copyTerminal?: (text: string) => Promise<void>;
+      getZoomFactor?: () => number;
+      setZoomFactor?: (factor: number) => void;
+      onZoomShortcut?: (callback: (step: ZoomStep) => void) => () => void;
+      syncWindowChrome?: () => Promise<{ fullscreen: boolean; zoomFactor: number }>;
+      isFullscreen?: () => Promise<boolean>;
+      onFullscreenChange?: (callback: (fullscreen: boolean) => void) => () => void;
+      onZoomChange?: (callback: (zoomFactor: number) => void) => () => void;
+      onOpenSettings?: (callback: () => void) => () => void;
     };
   }
 }
@@ -412,6 +424,7 @@ export function WorkspaceDialog({ overlay, handlers }: { overlay: Overlay; handl
           onClose={onClose}
           onSubmit={overlay.run}
           destructive
+          {...(overlay.focusSubmit ? { focusSubmit: true } : {})}
         />
       );
   }

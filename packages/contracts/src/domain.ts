@@ -18,6 +18,10 @@ export const TerminalPreset = Schema.Literals([
   "custom",
 ]);
 export type TerminalPreset = typeof TerminalPreset.Type;
+export const TerminalAgent = Schema.Literals(["codex", "antigravity", "claude", "opencode"]);
+export type TerminalAgent = typeof TerminalAgent.Type;
+export const AgentActivity = Schema.Literals(["working", "waiting", "done", "error"]);
+export type AgentActivity = typeof AgentActivity.Type;
 
 export const TerminalSessionStatus = Schema.Literals(["running", "idle", "exited", "error"]);
 export type TerminalSessionStatus = typeof TerminalSessionStatus.Type;
@@ -97,6 +101,8 @@ export const CreateTerminalSessionRequest = Schema.Struct({
   resume: Schema.optional(TerminalResume),
   branch: Schema.optional(Schema.NullOr(Schema.String)),
   linkedTaskId: Schema.optional(Schema.NullOr(Schema.String)),
+  initialPrompt: Schema.optional(Schema.String),
+  nativeSessionId: Schema.optional(Schema.NullOr(Schema.String)),
   cols: Schema.optional(Schema.Number),
   rows: Schema.optional(Schema.Number),
 });
@@ -169,6 +175,12 @@ export type TerminalClientFrame = typeof TerminalClientFrame.Type;
 
 export const TerminalServerFrame = Schema.Union([
   Schema.Struct({
+    type: Schema.Literal("agent-activity"),
+    sessionId: Schema.String,
+    agent: TerminalAgent,
+    activity: Schema.NullOr(AgentActivity),
+  }),
+  Schema.Struct({
     type: Schema.Literal("output"),
     sessionId: Schema.String,
     sequence: Schema.Number,
@@ -180,6 +192,13 @@ export const TerminalServerFrame = Schema.Union([
     sequence: Schema.Number,
     data: Schema.String,
     truncated: Schema.Boolean,
+    size: Schema.optional(Schema.Struct({ cols: Schema.Number, rows: Schema.Number })),
+  }),
+  Schema.Struct({
+    type: Schema.Literal("geometry"),
+    sessionId: Schema.String,
+    cols: Schema.Number,
+    rows: Schema.Number,
   }),
   Schema.Struct({
     type: Schema.Literal("status"),

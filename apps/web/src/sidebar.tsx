@@ -27,7 +27,9 @@ import {
   sessionPreset,
   presetName,
   RowMenu,
-  StatusDot,
+  activeAgentActivity,
+  AgentActivityIndicator,
+  SessionStatus,
   type ActionItem,
 } from "./chrome.tsx";
 
@@ -81,6 +83,7 @@ export function Sidebar(props: Props) {
   const [archived, setArchived] = useState(false);
   const [editing, setEditing] = useState<string | null>(null);
   const filterSession = (item: LocalSession) =>
+    (status === "exited" ? true : !item.archived) &&
     (preset === "all" || sessionPreset(item) === preset) &&
     (status === "all" || (status === "active") === isLive(item)) &&
     (!pinnedOnly || item.pinned);
@@ -166,11 +169,12 @@ export function Sidebar(props: Props) {
                 <span className="row-tag">{presetName[session.detectedAgent]}</span>
               )}
               {session.pinned && <Pin className="pin" />}
+              {session.archived && <span className="row-tag">archived</span>}
               {session.linkedTaskId && (
                 <Link2 className="task-link" aria-label={`Task ${session.linkedTaskId}`} />
               )}
               {session.exitCode !== null && <span className="exit-code">{session.exitCode}</span>}
-              <StatusDot status={session.status} />
+              <SessionStatus session={session} />
             </button>
           )}
         </div>
@@ -180,9 +184,9 @@ export function Sidebar(props: Props) {
   const renderProject = (item: LocalProject) => {
     const repository = props.git[item.id];
     const branch = repository?.branch;
-    const sessions = props.sessions.filter(
-      (session) => session.projectId === item.id && filterSession(session),
-    );
+    const projectSessions = props.sessions.filter((session) => session.projectId === item.id);
+    const sessions = projectSessions.filter(filterSession);
+    const activity = activeAgentActivity(projectSessions);
     const trees = (repository?.worktrees ?? []).filter((tree) => tree.path !== item.repoPath);
     if ((status !== "all" || preset !== "all") && !sessions.length && !item.archived) return null;
     if (pinnedOnly && !item.pinned && !sessions.length) return null;
@@ -214,6 +218,7 @@ export function Sidebar(props: Props) {
             >
               <ProjectMark project={item} />
               <strong>{item.name}</strong>
+              {activity && <AgentActivityIndicator activity={activity} />}
               {item.pinned && <Pin className="pin" />}
               {Boolean(repository?.files.length) && (
                 <span className="dirty-dot" title="Working tree has changes" />
@@ -231,34 +236,40 @@ export function Sidebar(props: Props) {
             {sessions
               .filter((session) => !trees.some((tree) => tree.path === session.worktreePath))
               .map(renderSession)}
-            {trees.map((tree) => (
-              <div className="worktree-group" key={tree.path}>
-                <RowMenu
-                  label={`Worktree actions for ${tree.branch ?? tree.path}`}
-                  items={props.worktreeMenu(item, tree)}
-                >
-                  <div
-                    className="worktree-row"
-                    data-current={active && tree.path === props.activeWorktree}
+            {trees.map((tree) => {
+              const activity = activeAgentActivity(
+                projectSessions.filter((session) => session.worktreePath === tree.path),
+              );
+              return (
+                <div className="worktree-group" key={tree.path}>
+                  <RowMenu
+                    label={`Worktree actions for ${tree.branch ?? tree.path}`}
+                    items={props.worktreeMenu(item, tree)}
                   >
-                    <button
-                      type="button"
-                      className="tree-button"
-                      data-nav
-                      title={tree.path}
-                      onClick={() => props.onWorktree(item, tree)}
+                    <div
+                      className="worktree-row"
+                      data-current={active && tree.path === props.activeWorktree}
                     >
-                      <GitFork />
-                      <span>{tree.branch ?? tree.path.split(/[/\\]/).at(-1)}</span>
-                      {tree.locked && <span className="row-tag">locked</span>}
-                    </button>
-                  </div>
-                </RowMenu>
-                {sessions
-                  .filter((session) => session.worktreePath === tree.path)
-                  .map(renderSession)}
-              </div>
-            ))}
+                      <button
+                        type="button"
+                        className="tree-button"
+                        data-nav
+                        title={tree.path}
+                        onClick={() => props.onWorktree(item, tree)}
+                      >
+                        <GitFork />
+                        <span>{tree.branch ?? tree.path.split(/[/\\]/).at(-1)}</span>
+                        {activity && <AgentActivityIndicator activity={activity} />}
+                        {tree.locked && <span className="row-tag">locked</span>}
+                      </button>
+                    </div>
+                  </RowMenu>
+                  {sessions
+                    .filter((session) => session.worktreePath === tree.path)
+                    .map(renderSession)}
+                </div>
+              );
+            })}
           </div>
         )}
       </div>

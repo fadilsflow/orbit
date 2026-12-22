@@ -11,7 +11,7 @@ Lean **100% Effect TS** monorepo managed with **pnpm** (`catalog:`) and **Vite+ 
 | Central Control Plane (`apps/api`)                | **100% Effect** (`@effect/platform-node`, `effect/http`), **PostgreSQL** via **`@effect/sql-pg` (4.2.0)**, Effect-managed auth/sessions/RBAC, private S3-compatible object storage   |
 | Shared client runtime (`packages/client-runtime`) | Effect `Schema` decoders, HTTP/WS client, **`@effect/atom-react` (4.2.0)**                                                                                                           |
 | UI (`apps/web`, `packages/ui`)                    | **React 19.3**, **Tailwind v4.3**, **`@base-ui/react`** + shadcn/ui composition, **`@tanstack/react-router`**, Lucide icons                                                          |
-| Specialized ADE/PM UX (added per phase)           | `@pierre/diffs` & `@pierre/trees`, `@dnd-kit/*` (Kanban & pane reordering), `@tiptap/react` (notes & decisions)                                                                      |
+| Specialized ADE/PM UX (added per phase)           | `@pierre/diffs` & `@pierre/trees`, `@tiptap/react` (notes & decisions); Tasks Kanban uses zero-extra-dependency accessible DnD + keyboard move controls                              |
 | Desktop shell (`apps/desktop`)                    | Thin **Electron 44** shell (`sandbox: true`, `contextIsolation: true`, `nodeIntegration: false`)                                                                                     |
 | Testing & ops                                     | `vp test` (`vite-plus/test`), Playwright (web/Electron E2E), Docker Compose, Caddy                                                                                                   |
 

@@ -55,6 +55,31 @@ describe("LocalStore (node:sqlite)", () => {
   });
 });
 
+it.each([
+  { size: 14, spacing: 1.55, expected: { fontSize: 15, lineHeight: 1 } },
+  { size: 18, spacing: 1.55, expected: { fontSize: 18, lineHeight: 1.55 } },
+])("migrates the terminal appearance from $size px / $spacing", ({ size, spacing, expected }) => {
+  const directory = NodeFs.mkdtempSync(NodePath.join(NodeOs.tmpdir(), "orbit-font-migration-"));
+  const path = NodePath.join(directory, "local.sqlite");
+  try {
+    const initial = openLocalStore(path);
+    initial.setPreferences({ ...defaultPreferences, fontSize: size, lineHeight: spacing });
+    initial.close();
+    const legacy = new DatabaseSync(path);
+    legacy.exec("DELETE FROM schema_migrations WHERE version = 8");
+    legacy.close();
+
+    const updated = openLocalStore(path);
+    try {
+      expect(updated.getPreferences()).toMatchObject(expected);
+    } finally {
+      updated.close();
+    }
+  } finally {
+    NodeFs.rmSync(directory, { recursive: true, force: true });
+  }
+});
+
 it("upgrades a version-one database and keeps local workspace state across restarts", () => {
   const directory = NodeFs.mkdtempSync(NodePath.join(NodeOs.tmpdir(), "orbit-migrations-"));
   const path = NodePath.join(directory, "legacy.sqlite");
@@ -168,7 +193,7 @@ it("partitions a legacy mixed workspace layout and keeps per-worktree state acro
     legacy.exec(`
       DELETE FROM schema_migrations WHERE version >= 4;
       ALTER TABLE projects DROP COLUMN appearance;
-      ALTER TABLE terminal_sessions DROP COLUMN title_mode;
+      ALTER TABLE terminal_sessions DROP COLUMN title_mode; ALTER TABLE terminal_snapshots DROP COLUMN cols; ALTER TABLE terminal_snapshots DROP COLUMN rows;
       DROP TABLE workspace_layouts;
       ALTER TABLE terminal_sessions DROP COLUMN resume_id;
       CREATE TABLE terminal_layouts (project_id TEXT PRIMARY KEY, data TEXT NOT NULL);
@@ -272,7 +297,7 @@ it.each([{ hasResumeColumn: false }, { hasResumeColumn: true }])(
       const legacy = new DatabaseSync(path);
       try {
         legacy.exec(
-          "DELETE FROM schema_migrations WHERE version >= 5; ALTER TABLE projects DROP COLUMN appearance; ALTER TABLE terminal_sessions DROP COLUMN title_mode;",
+          "DELETE FROM schema_migrations WHERE version >= 5; ALTER TABLE projects DROP COLUMN appearance; ALTER TABLE terminal_sessions DROP COLUMN title_mode; ALTER TABLE terminal_snapshots DROP COLUMN cols; ALTER TABLE terminal_snapshots DROP COLUMN rows;",
         );
         if (!hasResumeColumn) legacy.exec("ALTER TABLE terminal_sessions DROP COLUMN resume_id");
       } finally {
@@ -299,3 +324,39 @@ it.each([{ hasResumeColumn: false }, { hasResumeColumn: true }])(
     }
   },
 );
+
+it("migrates v8 shortcut preferences to include the settings binding", () => {
+  const directory = NodeFs.mkdtempSync(NodePath.join(NodeOs.tmpdir(), "orbit-shortcuts-v9-"));
+  const path = NodePath.join(directory, "local.sqlite");
+  try {
+    const store = openLocalStore(path);
+    const { settings: _settings, ...previousShortcuts } = defaultPreferences.shortcuts;
+    try {
+      store.setPreferences({
+        ...defaultPreferences,
+        shortcuts: previousShortcuts,
+      });
+    } finally {
+      store.close();
+    }
+
+    const legacy = new DatabaseSync(path);
+    try {
+      legacy.exec("DELETE FROM schema_migrations WHERE version >= 9");
+    } finally {
+      legacy.close();
+    }
+
+    const upgraded = openLocalStore(path);
+    try {
+      expect(upgraded.getPreferences().shortcuts).toMatchObject({
+        ...previousShortcuts,
+        settings: "Mod+,",
+      });
+    } finally {
+      upgraded.close();
+    }
+  } finally {
+    NodeFs.rmSync(directory, { recursive: true, force: true });
+  }
+});
