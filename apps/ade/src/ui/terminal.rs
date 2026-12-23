@@ -8,7 +8,7 @@ use rune::{
 
 use super::*;
 use crate::{domain::AgentState, layout::Node};
-use design::{divider_v, icons, keycaps, mark, provider_glyph, small_action};
+use design::{divider_v, icon_control, icons, keycaps, mark, provider_glyph, small_action};
 use rune_kit::{Badge, BadgeVariant, KeybindVariant};
 
 pub(super) use menu::sidebar_session_menu;
@@ -82,6 +82,8 @@ pub(super) fn header_tabs(s: &State, p: &Palette, k: &Kit) -> El {
         let pane_drop = focused.map(str::to_owned);
         let rename = name.to_owned();
         let rename_id = id.clone();
+        let close_id = id.clone();
+        let close_label = format!("Close tab {name}");
         let pane_count = tab.root.ids().count();
         let provider = session
             .map(|session| provider_name(s, session))
@@ -105,31 +107,17 @@ pub(super) fn header_tabs(s: &State, p: &Palette, k: &Kit) -> El {
                 .truncate()
                 .shrink(),
             );
-        let mut face = row()
+        let mut content = row()
             .center_y()
             .gap(6.0)
-            .h(26.0)
-            .px(9.0)
-            .radius(5.0)
-            .min_w(54.0)
-            .max_w(220.0)
-            .fill(if selected {
-                p.selected
-            } else {
-                Color::TRANSPARENT
-            })
-            .hover_fill(if selected { p.selected } else { p.hover })
-            .border(
-                1.0,
-                if selected {
-                    Color::srgb(if p.dark { 0x3c3c3c } else { 0xd0d4dc })
-                } else {
-                    Color::TRANSPARENT
-                },
-            )
+            .h_full()
+            .min_w(0.0)
+            .shrink()
+            .pl(9.0)
+            .pr(1.0)
             .child(title);
         if pane_count > 1 {
-            face = face.child(
+            content = content.child(
                 Badge::new(pane_count.to_string())
                     .variant(BadgeVariant::Subtle)
                     .mono()
@@ -137,17 +125,51 @@ pub(super) fn header_tabs(s: &State, p: &Palette, k: &Kit) -> El {
                     .build(k),
             );
         }
+        let select = rune_kit::headless::Button::new(content)
+            .label(name)
+            .pressed(selected)
+            .press_on_return(true)
+            .on_press(move |s: &mut State, tx: &mut Tx| s.choose_tab(&selected_id, tx))
+            .build()
+            .role("tab")
+            .a11y_selected(selected)
+            .key(format!("tab-select-{id}"))
+            .drag_payload(TabDrag(id.clone()));
+        let close = icon_control(&icons::CLOSE, &close_label)
+            .side(20.0)
+            .on_press(move |s: &mut State, _tx: &mut Tx| s.close_tab(&close_id))
+            .build(k)
+            .key(format!("tab-close-{id}"));
+        let close = if selected {
+            close
+        } else {
+            close.group_opacity(0.0, 1.0)
+        };
         strip = strip.child(
-            rune_kit::headless::Button::new(face)
-                .label(name)
-                .pressed(selected)
-                .press_on_return(true)
-                .on_press(move |s: &mut State, tx: &mut Tx| s.choose_tab(&selected_id, tx))
-                .build()
-                .role("tab")
-                .a11y_selected(selected)
+            row()
                 .key(format!("tab-{id}"))
-                .drag_payload(TabDrag(id))
+                .center_y()
+                .gap(2.0)
+                .h(26.0)
+                .min_w(54.0)
+                .max_w(220.0)
+                .pr(2.0)
+                .radius(5.0)
+                .fill(if selected {
+                    p.selected
+                } else {
+                    Color::TRANSPARENT
+                })
+                .hover_fill(if selected { p.selected } else { p.hover })
+                .border(
+                    1.0,
+                    if selected {
+                        Color::srgb(if p.dark { 0x3c3c3c } else { 0xd0d4dc })
+                    } else {
+                        Color::TRANSPARENT
+                    },
+                )
+                .hover_group()
                 .on_secondary_press(move |s: &mut State, point, tx| {
                     let id = rename_id.clone();
                     let name = rename.clone();
@@ -174,7 +196,9 @@ pub(super) fn header_tabs(s: &State, p: &Palette, k: &Kit) -> El {
                         s.save_layout();
                         tx.focus(format!("terminal-{}", source.0), false);
                     }
-                }),
+                })
+                .child(select)
+                .child(close),
         );
     }
     row()

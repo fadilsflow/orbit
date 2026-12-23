@@ -42,6 +42,7 @@ pub(super) enum Form {
     ArchiveSession(String),
     DeleteSession(String),
     Stop(String),
+    CloseTab(Vec<String>),
     Restart(String, bool),
     Concurrent(ConfirmLaunch),
     Find(String),
@@ -118,6 +119,7 @@ fn title(form: &Form) -> &str {
         Form::ArchiveSession(_) => "Archive session?",
         Form::DeleteSession(_) => "Permanently delete session?",
         Form::Stop(_) => "Stop session?",
+        Form::CloseTab(_) => "Close tab and stop running terminals?",
         Form::Restart(_, true) => "Resume exact conversation",
         Form::Restart(_, false) => "Restart session?",
         Form::Concurrent(_) => "Run agents in the same folder?",
@@ -248,6 +250,13 @@ pub(super) fn render(s: &State, d: &Dialog, p: &Palette, k: &Kit) -> El {
                     .build(k),
             )
         }
+        Form::CloseTab(_) => {
+            body = body.child(
+                Callout::warning()
+                    .description("Orbit will close every pane in this tab and stop its running terminals. The sessions stay in history.")
+                    .build(k),
+            )
+        }
         Form::ArchiveSession(_) => {
             body = body.child(
                 Callout::warning()
@@ -325,6 +334,7 @@ pub(super) fn render(s: &State, d: &Dialog, p: &Palette, k: &Kit) -> El {
         d.form,
         Form::RemoveProject(_)
             | Form::Stop(_)
+            | Form::CloseTab(_)
             | Form::DeleteSession(_)
             | Form::DeleteTask(_)
             | Form::DeleteWorkflow(_)
@@ -343,6 +353,7 @@ pub(super) fn render(s: &State, d: &Dialog, p: &Palette, k: &Kit) -> El {
         Form::SearchTasks => "Search",
         Form::Project => "Open",
         Form::Stop(_) => "Stop",
+        Form::CloseTab(_) => "Stop and close",
         Form::ArchiveSession(_) => "Archive",
         Form::Restart(_, true) => "Resume",
         Form::Restart(_, false) => "Restart",
@@ -506,6 +517,16 @@ fn submit(s: &mut State) {
         Form::Stop(id) => {
             let id = id.clone();
             s.request(move |core| core.stop(&id));
+        }
+        Form::CloseTab(sessions) => {
+            let sessions = sessions.clone();
+            s.close_tab_sessions(&sessions);
+            s.request(move |core| {
+                for id in &sessions {
+                    core.stop(id)?;
+                }
+                Ok(Update::default())
+            });
         }
         Form::Restart(id, resume) => {
             let id = id.clone();

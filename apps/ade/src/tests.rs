@@ -588,3 +588,31 @@ fn layout_split_tab_switch_and_removal_keep_stable_panes() {
         ["shell", "history"]
     );
 }
+
+#[test]
+fn closing_tab_removes_every_pane_and_activates_remaining_tab() {
+    let mut layout = Layout::default();
+    layout.add("shell", None);
+    layout.add("agent", Some(Direction::Horizontal));
+    layout.add("history", None);
+    let tabs = layout.all_tabs();
+    let closed = tabs
+        .iter()
+        .find(|tab| tab.root.ids().any(|id| id == "shell"))
+        .unwrap()
+        .id
+        .clone();
+    let remaining = tabs
+        .iter()
+        .find(|tab| tab.root.ids().any(|id| id == "history"))
+        .unwrap()
+        .id
+        .clone();
+    layout.activate(&closed);
+    layout.retain(|id| id != "shell" && id != "agent");
+    assert_eq!(layout.focus.as_deref(), Some("history"));
+    let tabs = layout.all_tabs();
+    assert_eq!(tabs.len(), 1);
+    assert_eq!(tabs[0].id, remaining);
+    assert_eq!(tabs[0].root.ids().collect::<Vec<_>>(), ["history"]);
+}

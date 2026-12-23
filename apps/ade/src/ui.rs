@@ -397,6 +397,42 @@ impl State {
         }
     }
 
+    fn close_tab(&mut self, id: &str) {
+        let Some(tab) = self.layout.all_tabs().into_iter().find(|tab| tab.id == id) else {
+            return;
+        };
+        let sessions: Vec<String> = tab.root.ids().map(str::to_owned).collect();
+        if sessions.is_empty() {
+            return;
+        }
+        let running = sessions.iter().any(|id| {
+            self.data
+                .sessions
+                .iter()
+                .any(|session| &session.id == id && session.status == "running")
+        });
+        if running {
+            self.dialog = Some(Dialog::new(Form::CloseTab(sessions), &[]));
+        } else {
+            self.close_tab_sessions(&sessions);
+        }
+    }
+
+    fn close_tab_sessions(&mut self, sessions: &[String]) {
+        let keep = |id: &str| !sessions.iter().any(|session| session == id);
+        self.layout.retain(keep);
+        if self.maximized.as_ref().is_some_and(|id| {
+            !self
+                .layout
+                .root
+                .as_ref()
+                .is_some_and(|root| root.ids().any(|item| item == id))
+        }) {
+            self.maximized = None;
+        }
+        self.save_layout();
+    }
+
     fn focused(&self) -> Option<String> {
         self.layout.focus.clone()
     }
