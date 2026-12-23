@@ -1,27 +1,25 @@
 # Verification
 
-## Test layers
+```sh
+vp run check
+vp test run
+vp run build
+cargo fmt --all --check
+cargo clippy --locked --all-targets -- -D warnings
+cargo test --locked -p orbit-ade
+```
 
-- **Unit & contract tests (`vp test run` via `vite-plus/test`):** `packages/contracts` schemas, `computeProjectMetrics` (`N/A` on zero denominator), fail-closed RBAC registry, `packages/shared` helpers, and `apps/server` `node:sqlite` migrations & persistence.
-- **Integration tests (real databases & HTTP/WS):** `apps/server` Effect HTTP/WS handlers + temp `node:sqlite`, `node-pty` lifecycle tests, `apps/api` Effect HTTP handlers + real PostgreSQL (`@effect/sql-pg`), outbox/idempotency/conflict tests, SSRF guard tests.
-- **E2E tests (Playwright, web & Electron):** Projects → Sessions sidebar, split terminal resize/focus/maximize/close, theme/focus/accessibility (axe), real PTY I/O/resize, Git status/diff/optional worktrees, project switching, reconnect/restore, Tasks list/Kanban/sheet/filters/multi-session links, exact native resume failure handling, tenant/project isolation, IPC & security boundary checks.
-- **Live CLI smoke tests (opt-in):** running installed official CLIs (`claude`, `codex`, `opencode`) inside real PTY splits against disposable temporary directories.
+Vite+ covers Effect schemas, project metrics, and the fail-closed permission registry. Rust tests cover SQLite migration and ownership, real PTY behavior, Git scope, native resume, Tasks, and session lifecycle with temporary workspaces.
 
-## Performance targets (to measure, not yet claimed)
+Native UI acceptance covers keyboard navigation, theme and focus, sidebar filtering, terminal split and resize, persisted state, and Tasks interactions. Use an isolated `ORBIT_HOME` with Rune diagnostics for UI checks. Live checks of authenticated provider turns and native resume use installed CLIs and disposable project directories.
 
-- Cold startup `<= 3s`
-- Idle Orbit RAM `<= 350MB`, idle CPU `<= 1%`
-- Terminal echo p95 `<= 30ms`, project switching p95 `<= 150ms`, reconnect `<= 2s`, near 60 FPS
-- 10 concurrent sessions, 10k messages
-- API read p95 `<= 100ms`, dashboard `<= 500ms`, realtime delivery `<= 500ms`
+The planned central services require integration coverage for PostgreSQL, tenant isolation, authorization, metadata-only sync, conflict handling, and recovery.
 
-Record OS, hardware, versions, and workload separately from agent/build resource usage. Benchmark 10 launches, 10 min idle, 1000 terminal samples, 100 switches, 1/3/5/10 sessions, 1000 queued events, and 8h endurance.
+## Performance targets
 
-## Release gate
+- Cold startup at most 3 s, idle memory at most 350 MB, and idle CPU at most 1%.
+- Terminal echo p95 at most 30 ms and project switching p95 at most 150 ms.
+- Ten concurrent PTYs and near-60 FPS interaction.
+- Planned central API reads p95 at most 100 ms and dashboard p95 at most 500 ms.
 
-- `vp run check`, `vp test run`, and `vp run build` pass cleanly.
-- UI acceptance checked in desktop and browser builds: Base UI/shadcn components, dark/light/system themes, keyboard navigation, focus restoration, accessible labels, reduced motion, responsive management views, loading/empty/error/offline/forbidden states, and prototype fidelity.
-- Critical E2E, tenant isolation, private-data exclusion, Electron security audit, and backup/restore checks verified.
-- Coverage target `>= 75%` overall (higher for RBAC policies & runtime). No fabricated evidence.
-
-> Historical Phase 00–02 pre-rework verification evidence is archived in [SPIKE_REPORT.md](./SPIKE_REPORT.md) and branch `archive/orbit-pre-t3code` (`52ef28d7`).
+Record hardware, OS, versions, and workload. Separate Orbit resource usage from provider agents and builds.

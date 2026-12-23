@@ -26,15 +26,75 @@ pub struct Session {
     pub cwd: PathBuf,
     pub worktree: Option<PathBuf>,
     pub status: String,
+    pub exit_code: Option<i64>,
     pub task_id: Option<String>,
     pub native_id: Option<String>,
     pub native_provider: Option<String>,
+    pub is_agent_session: bool,
     pub archived: bool,
     pub pinned: bool,
+    pub unread: bool,
     pub notes: String,
     pub next_action: String,
     pub error: Option<String>,
     pub last_used: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AgentState {
+    Ready,
+    Working,
+    Attention,
+    Done,
+    Stopped,
+    Failed,
+}
+
+impl AgentState {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Ready => "Ready",
+            Self::Working => "Working",
+            Self::Attention => "Needs attention",
+            Self::Done => "Done",
+            Self::Stopped => "Stopped",
+            Self::Failed => "Failed",
+        }
+    }
+}
+
+impl Session {
+    pub fn agent_state(&self, foreground: Option<&(String, Option<String>)>) -> Option<AgentState> {
+        let preset = crate::agent::is_provider(&self.preset);
+        if !preset
+            && !self.is_agent_session
+            && self.native_provider.is_none()
+            && foreground.is_none()
+        {
+            return None;
+        }
+        Some(match self.status.as_str() {
+            "running" => match foreground {
+                Some((_, activity)) => match activity.as_deref() {
+                    Some("working") => AgentState::Working,
+                    Some("waiting") => AgentState::Attention,
+                    Some("done") => AgentState::Done,
+                    Some("stopped") => AgentState::Stopped,
+                    Some("error") => AgentState::Failed,
+                    _ => AgentState::Ready,
+                },
+                None if preset => AgentState::Ready,
+                None => AgentState::Stopped,
+            },
+            "error" => AgentState::Failed,
+            "exited" => match self.exit_code {
+                Some(0) => AgentState::Done,
+                Some(_) => AgentState::Failed,
+                None => AgentState::Stopped,
+            },
+            _ => AgentState::Stopped,
+        })
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -99,7 +159,7 @@ pub const PRESETS: [(&str, &str); 6] = [
     ("custom", "Custom"),
 ];
 
-pub const SHORTCUTS: [(&str, &str); 18] = [
+pub const SHORTCUTS: [(&str, &str); 30] = [
     ("palette", "Mod+K"),
     ("newSession", "Mod+T"),
     ("search", "Mod+F"),
@@ -111,10 +171,22 @@ pub const SHORTCUTS: [(&str, &str); 18] = [
     ("closePane", "Mod+W"),
     ("nextTab", "Mod+Shift+]"),
     ("previousTab", "Mod+Shift+["),
+    ("selectTab1", "Mod+1"),
+    ("selectTab2", "Mod+2"),
+    ("selectTab3", "Mod+3"),
+    ("selectTab4", "Mod+4"),
+    ("selectTab5", "Mod+5"),
+    ("selectTab6", "Mod+6"),
+    ("selectTab7", "Mod+7"),
+    ("selectTab8", "Mod+8"),
+    ("selectTab9", "Mod+9"),
     ("workspaceBack", "Mod+Alt+ArrowLeft"),
     ("workspaceForward", "Mod+Alt+ArrowRight"),
     ("recentTab", "Ctrl+Tab"),
     ("renameTab", "Mod+R"),
+    ("zoomIn", "Mod+="),
+    ("zoomOut", "Mod+-"),
+    ("zoomReset", "Mod+0"),
     ("sidebar", "Mod+B"),
     ("git", "Mod+Shift+G"),
     ("settings", "Mod+,"),
@@ -130,6 +202,10 @@ pub struct Preferences {
     pub scrollback: usize,
     pub sidebar_width: f32,
     pub sidebar_collapsed: bool,
+    pub sidebar_group_by_project: bool,
+    pub sidebar_project_filter: Option<String>,
+    pub sidebar_active_only: bool,
+    pub sidebar_expanded_projects: BTreeMap<String, bool>,
     pub git_open: bool,
     pub active_project_id: Option<String>,
     pub active_worktree_path: Option<PathBuf>,
@@ -149,6 +225,10 @@ impl Default for Preferences {
             scrollback: 5000,
             sidebar_width: 288.0,
             sidebar_collapsed: false,
+            sidebar_group_by_project: false,
+            sidebar_project_filter: None,
+            sidebar_active_only: false,
+            sidebar_expanded_projects: BTreeMap::new(),
             git_open: false,
             active_project_id: None,
             active_worktree_path: None,

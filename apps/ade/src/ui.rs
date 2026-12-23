@@ -66,14 +66,12 @@ struct State {
     detail: Option<(String, crate::domain::TaskDetail)>,
     view: View,
     previous_view: View,
-    sidebar_filter: TextEdit,
     task_search: TextEdit,
     task_filter: String,
     task_priority: String,
     task_board: bool,
     current_task: Option<String>,
-    history: bool,
-    show_archived: bool,
+    show_archived_sessions: bool,
     dialog: Option<Dialog>,
     maximized: Option<String>,
     previous_tab: Option<String>,
@@ -217,6 +215,15 @@ impl State {
         });
     }
 
+    fn open_palette(&mut self) {
+        self.dialog = Some(Dialog::new(Form::Palette, &[""]));
+    }
+
+    fn open_new_session(&mut self) {
+        self.set_view(View::Terminal);
+        self.open_palette();
+    }
+
     fn set_view(&mut self, view: View) {
         if view == View::Settings && self.view != View::Settings {
             self.previous_view = self.view;
@@ -315,6 +322,42 @@ impl State {
             let index = (selected.active_index as isize + direction).rem_euclid(tabs.len() as isize)
                 as usize;
             self.choose_tab(&tabs[index].id, tx);
+        }
+    }
+
+    fn select_tab(&mut self, index: usize, tx: &mut Tx) {
+        let tabs = self.layout.all_tabs();
+        if tabs.len() < 2 {
+            return;
+        }
+        let Some(tab) = tabs.get(index) else {
+            return;
+        };
+        if self
+            .layout
+            .tabs
+            .as_ref()
+            .is_some_and(|tabs| tabs.active_id == tab.id)
+        {
+            return;
+        }
+        let id = tab.id.clone();
+        self.choose_tab(&id, tx);
+    }
+
+    fn zoom(&mut self, step: i32) {
+        if step == 0 {
+            self.page_zoom = 0.0;
+            self.tab_zoom.clear();
+            self.pane_zoom.clear();
+            return;
+        }
+        if self.view == View::Terminal
+            && let Some(id) = self.focused()
+        {
+            *self.pane_zoom.entry(id).or_default() += step as f32;
+        } else {
+            self.page_zoom += step as f32;
         }
     }
 
@@ -474,8 +517,8 @@ pub fn run(root: PathBuf) {
     let app = App::new(AppSpec::<State> {
         min_size: Some((620.0, 420.0)),
         fonts: &[
-            include_bytes!("../../web/src/fonts/JetBrainsMono-Regular.woff2"),
-            include_bytes!("../../web/src/fonts/JetBrainsMono-SemiBold.woff2"),
+            include_bytes!("../fonts/JetBrainsMono-Regular.woff2"),
+            include_bytes!("../fonts/JetBrainsMono-SemiBold.woff2"),
         ],
         ..AppSpec::new("Orbit", (1310.0, 820.0), State::default, view)
     })
@@ -496,7 +539,10 @@ pub fn run(root: PathBuf) {
     .menu_item(rune::MenuItem::about("About Orbit", |s, _| {
         s.notice = Some("Orbit ADE · Native Rust and Rune".into());
     }))
-    .color_scheme(rune::ColorScheme::Dark);
+    .color_scheme(rune::ColorScheme::Dark)
+    .settle_ready(Duration::from_secs(3), |state| {
+        state.ready || state.notice.is_some()
+    });
     let handle = app.handle();
     app.init(move || {
         let mut state = State {
@@ -565,14 +611,9 @@ fn view(state: &State, cx: &mut Cx<State>) -> El {
         .w_full()
         .fill(palette.canvas);
     if sidebar {
-        frame = frame.child(
-            if compact && state.view != View::Settings {
-                panels::compact_nav(state, &palette, &kit, inset)
-            } else {
-                panels::sidebar(state, &palette, &kit, inset)
-            }
-            .key("sidebar-slot"),
-        );
+        let max_width = (cx.window_width() * 0.36).clamp(220.0, 410.0);
+        frame = frame
+            .child(panels::sidebar(state, &palette, &kit, inset, max_width).key("sidebar-slot"));
     }
     let mut main = col()
         .key("main-column")
@@ -628,28 +669,8 @@ fn view(state: &State, cx: &mut Cx<State>) -> El {
     root
 }
 
-fn shortcut(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
-    if event.key == Key::Escape && s.dialog.is_some() {
-        s.dialog = None;
-        return true;
-    }
-    if s.dialog.is_some() {
-        return dialogs::palette_key(s, event, tx);
-    }
-    let mut chord = String::new();
-    if event.mods.cmd {
-        chord.push_str("Mod+");
-    }
-    if event.mods.ctrl {
-        chord.push_str("Ctrl+");
-    }
-    if event.mods.alt {
-        chord.push_str("Alt+");
-    }
-    if event.mods.shift {
-        chord.push_str("Shift+");
-    }
-    let key = match &event.key {
+pub(crate) fn shortcut_chord(event: &KeyEvent) -> Option<String> {
+    let mut key = match &event.key {
         Key::Command(key) => key.to_uppercase().to_string(),
         Key::Text(key) if key.chars().count() == 1 && !key.chars().next().unwrap().is_control() => {
             key.to_uppercase()
@@ -663,9 +684,46 @@ fn shortcut(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
         Key::Down => "ArrowDown".into(),
         Key::PageUp => "PageUp".into(),
         Key::PageDown => "PageDown".into(),
-        _ => return false,
+        _ => return None,
     };
+    let mut shift = event.mods.shift;
+    match key.as_str() {
+        "{" => key = "[".into(),
+        "}" => key = "]".into(),
+        "+" => {
+            key = "=".into();
+            shift = false;
+        }
+        _ => {}
+    }
+    let mut chord = String::new();
+    if event.mods.cmd {
+        chord.push_str("Mod+");
+    }
+    if event.mods.ctrl {
+        chord.push_str("Ctrl+");
+    }
+    if event.mods.alt {
+        chord.push_str("Alt+");
+    }
+    if shift {
+        chord.push_str("Shift+");
+    }
     chord.push_str(&key);
+    Some(chord)
+}
+
+fn shortcut(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
+    if event.key == Key::Escape && s.dialog.is_some() {
+        s.dialog = None;
+        return true;
+    }
+    if s.dialog.is_some() {
+        return dialogs::palette_key(s, event, tx);
+    }
+    let Some(chord) = shortcut_chord(event) else {
+        return false;
+    };
     let Some(action) = s
         .data
         .preferences
@@ -676,11 +734,8 @@ fn shortcut(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
         return false;
     };
     match action.as_str() {
-        "palette" => s.dialog = Some(Dialog::new(Form::Palette, &[""])),
-        "newSession" => s.launch(Launch {
-            preset: "shell".into(),
-            ..Launch::default()
-        }),
+        "palette" => s.open_palette(),
+        "newSession" => s.open_new_session(),
         "search" if s.view == View::Terminal => {
             if let Some(id) = s.focused() {
                 s.dialog = Some(Dialog::new(Form::Find(id), &[""]));
@@ -699,6 +754,15 @@ fn shortcut(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
         "previousPane" => s.shift_pane(-1, tx),
         "nextTab" => s.shift_tab(1, tx),
         "previousTab" => s.shift_tab(-1, tx),
+        "selectTab1" => s.select_tab(0, tx),
+        "selectTab2" => s.select_tab(1, tx),
+        "selectTab3" => s.select_tab(2, tx),
+        "selectTab4" => s.select_tab(3, tx),
+        "selectTab5" => s.select_tab(4, tx),
+        "selectTab6" => s.select_tab(5, tx),
+        "selectTab7" => s.select_tab(6, tx),
+        "selectTab8" => s.select_tab(7, tx),
+        "selectTab9" => s.select_tab(8, tx),
         "recentTab" => {
             if let Some(tab) = s.previous_tab.clone() {
                 s.choose_tab(&tab, tx);
@@ -722,6 +786,9 @@ fn shortcut(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
             let title = terminal::tab_title(s);
             s.dialog = Some(Dialog::new(Form::RenameTab, &[&title]));
         }
+        "zoomIn" => s.zoom(1),
+        "zoomOut" => s.zoom(-1),
+        "zoomReset" => s.zoom(0),
         "sidebar" => s.preferences(|prefs| prefs.sidebar_collapsed = !prefs.sidebar_collapsed),
         "git" => {
             s.refresh_git();

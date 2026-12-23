@@ -323,14 +323,17 @@ pub struct Terminal {
     pub screen: Screen,
     pub pid: u32,
     pub process: Option<(String, u32)>,
+    launched_provider: Option<String>,
     groups: HashSet<u32>,
     kill_after: Option<Instant>,
+    stopped: bool,
     exit: Option<ExitStatus>,
     output_closed: bool,
     pub dirty: bool,
     pub snapshot_dirty: bool,
     pub activity: Option<String>,
     pub activity_from_osc: bool,
+    pending_activity: Option<ProgramActivity>,
     stop_error: Option<String>,
 }
 
@@ -340,11 +343,20 @@ pub struct Tick {
 }
 
 impl Terminal {
+    pub fn resume_agent(&mut self, provider: &str) {
+        self.launched_provider = Some(provider.to_owned());
+        self.process = Some((provider.to_owned(), self.pid));
+        self.activity = None;
+        self.activity_from_osc = false;
+        self.pending_activity = None;
+    }
+
     pub fn spawn(
         command: portable_pty::CommandBuilder,
         snapshot: Option<Snapshot>,
         scrollback: usize,
         size: PtySize,
+        launched_provider: Option<&str>,
     ) -> Result<Self> {
         let pair = native_pty_system().openpty(size)?;
         let mut io = pair.master.try_clone_reader()?;
@@ -380,10 +392,10 @@ impl Terminal {
             .name("Orbit PTY writer".into())
             .spawn(move || {
                 for bytes in tx {
-                    if let Err(error) = writer.write_all(&bytes) {
-                        if error.raw_os_error() != Some(libc::EIO) {
-                            eprintln!("Orbit PTY input failed: {error}");
-                        }
+                    if let Err(error) = writer.write_all(&bytes)
+                        && error.raw_os_error() != Some(libc::EIO)
+                    {
+                        eprintln!("Orbit PTY input failed: {error}");
                         break;
                     }
                 }
@@ -408,15 +420,18 @@ impl Terminal {
             child,
             screen,
             pid,
-            process: None,
+            process: launched_provider.map(|provider| (provider.into(), pid)),
+            launched_provider: launched_provider.map(str::to_owned),
             groups: HashSet::from([pid]),
             kill_after: None,
+            stopped: false,
             exit: None,
             output_closed: false,
             dirty: true,
             snapshot_dirty: false,
             activity: None,
             activity_from_osc: false,
+            pending_activity: None,
             stop_error: None,
         })
     }
@@ -443,11 +458,28 @@ impl Terminal {
     }
 
     pub fn refresh_process(&mut self, processes: &[agent::Process]) {
-        let current = agent::foreground(processes, self.pid).map(|(name, pid)| (name.into(), pid));
+        let current = agent::foreground(processes, self.pid)
+            .filter(|(name, _)| {
+                self.launched_provider
+                    .as_deref()
+                    .is_none_or(|provider| provider == *name)
+            })
+            .or_else(|| {
+                let provider = self.launched_provider.as_deref()?;
+                processes
+                    .iter()
+                    .any(|row| row.pid == self.pid && i64::from(row.group) == row.foreground)
+                    .then_some((provider, self.pid))
+            })
+            .map(|(name, pid)| (name.into(), pid));
         if current != self.process {
             self.activity = None;
             self.activity_from_osc = false;
             self.process = current;
+        }
+        // A CLI can emit its first state before the next foreground process scan.
+        if let Some(activity) = self.pending_activity.take() {
+            self.apply_program_activity(activity);
         }
         if self.exit.is_none() && self.kill_after.is_none() {
             let owned = agent::descendants(processes, self.pid);
@@ -464,9 +496,21 @@ impl Terminal {
         }
     }
 
+    fn apply_program_activity(&mut self, activity: ProgramActivity) {
+        if self
+            .process
+            .as_ref()
+            .is_some_and(|(name, _)| activity.provider.is_none_or(|provider| provider == name))
+        {
+            self.activity = activity.state.map(str::to_owned);
+            self.activity_from_osc = self.activity.is_some();
+        }
+    }
+
     pub fn stop(&mut self) -> Result<()> {
         if self.kill_after.is_none() {
             self.signal(libc::SIGTERM)?;
+            self.stopped = true;
         }
         Ok(())
     }
@@ -488,22 +532,24 @@ impl Terminal {
     }
 
     pub fn tick(&mut self) -> Result<Option<Tick>> {
-        for event in self.output.try_iter().take(32) {
+        for _ in 0..32 {
+            let Ok(event) = self.output.try_recv() else {
+                break;
+            };
             match event {
                 ReadEvent::Data(data) => {
                     for response in self.screen.feed(&data) {
-                        if let Err(error) = self.input.try_send(response) {
+                        if let Err(error) = self.input(response) {
                             self.stop_error =
                                 Some(format!("Could not answer terminal query: {error}"));
                         }
                     }
-                    if let Some(activity) = self.screen.parser.callbacks_mut().activity.take()
-                        && self.process.as_ref().is_some_and(|(name, _)| {
-                            activity.provider.is_none_or(|provider| provider == name)
-                        })
-                    {
-                        self.activity = activity.state.map(str::to_owned);
-                        self.activity_from_osc = self.activity.is_some();
+                    if let Some(activity) = self.screen.parser.callbacks_mut().activity.take() {
+                        if self.process.is_none() && activity.provider.is_some() {
+                            self.pending_activity = Some(activity);
+                        } else {
+                            self.apply_program_activity(activity);
+                        }
                     }
                     self.dirty = true;
                     self.snapshot_dirty = true;
@@ -535,7 +581,7 @@ impl Terminal {
             && self.kill_after.is_none()
         {
             return Ok(Some(Tick {
-                exit: Some(i64::from(status.exit_code())),
+                exit: (!self.stopped).then(|| i64::from(status.exit_code())),
                 error: self.stop_error.take(),
             }));
         }

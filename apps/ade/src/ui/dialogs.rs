@@ -38,6 +38,9 @@ pub(super) enum Form {
     Worktree,
     RemoveWorktree(PathBuf),
     Session(String),
+    RenameSession(String),
+    ArchiveSession(String),
+    DeleteSession(String),
     Stop(String),
     Restart(String, bool),
     Concurrent(ConfirmLaunch),
@@ -111,6 +114,9 @@ fn title(form: &Form) -> &str {
         Form::Worktree => "Create worktree",
         Form::RemoveWorktree(_) => "Remove worktree",
         Form::Session(_) => "Session details",
+        Form::RenameSession(_) => "Rename session",
+        Form::ArchiveSession(_) => "Archive session?",
+        Form::DeleteSession(_) => "Permanently delete session?",
         Form::Stop(_) => "Stop session?",
         Form::Restart(_, true) => "Resume exact conversation",
         Form::Restart(_, false) => "Restart session?",
@@ -154,6 +160,7 @@ pub(super) fn render(s: &State, d: &Dialog, p: &Palette, k: &Kit) -> El {
             ("Next action", false),
             ("Native conversation ID", false),
         ],
+        Form::RenameSession(_) => vec![("Session name", false)],
         Form::Restart(_, true) => vec![
             (
                 "Native conversation ID (leave blank to use saved ID)",
@@ -241,6 +248,22 @@ pub(super) fn render(s: &State, d: &Dialog, p: &Palette, k: &Kit) -> El {
                     .build(k),
             )
         }
+        Form::ArchiveSession(_) => {
+            body = body.child(
+                Callout::warning()
+                    .description("Orbit will stop the terminal and move the session to Archived. You can restore its history later.")
+                    .build(k),
+            )
+        }
+        Form::DeleteSession(id) => {
+            let name = s.data.sessions.iter().find(|item| &item.id == id)
+                .map_or("this session", |item| item.title.as_str());
+            body = body.child(
+                Callout::danger()
+                    .description(format!("Orbit will close “{name}” and permanently remove its local history and task link. The provider’s conversation files stay on disk."))
+                    .build(k),
+            )
+        }
         Form::RemoveWorktree(path) => {
             body = body.child(
                 Callout::warning()
@@ -302,6 +325,7 @@ pub(super) fn render(s: &State, d: &Dialog, p: &Palette, k: &Kit) -> El {
         d.form,
         Form::RemoveProject(_)
             | Form::Stop(_)
+            | Form::DeleteSession(_)
             | Form::DeleteTask(_)
             | Form::DeleteWorkflow(_)
             | Form::RemoveWorktree(_)
@@ -319,10 +343,11 @@ pub(super) fn render(s: &State, d: &Dialog, p: &Palette, k: &Kit) -> El {
         Form::SearchTasks => "Search",
         Form::Project => "Open",
         Form::Stop(_) => "Stop",
+        Form::ArchiveSession(_) => "Archive",
         Form::Restart(_, true) => "Resume",
         Form::Restart(_, false) => "Restart",
         Form::Concurrent(_) | Form::Custom | Form::StartTask(_) => "Run",
-        Form::DeleteTask(_) | Form::DeleteWorkflow(_) => "Delete",
+        Form::DeleteTask(_) | Form::DeleteWorkflow(_) | Form::DeleteSession(_) => "Delete",
         Form::RemoveWorktree(_) | Form::RemoveProject(_) => "Remove",
         Form::ClearScrollback => "Clear",
         _ => "Save",
@@ -365,7 +390,7 @@ pub(super) fn render(s: &State, d: &Dialog, p: &Palette, k: &Kit) -> El {
             .gap(8.0)
             .justify_end()
             .center_y()
-            .child(outline_button(k, "Cancel", |s, _| s.dialog = None))
+            .child(outline_button(k, "Cancel", |s, _| s.dialog = None).key("dialog-cancel"))
             .child(confirm_el);
         panel = panel.child(divider_h(k)).child(actions);
     }
@@ -464,6 +489,19 @@ fn submit(s: &mut State) {
                 }
                 core.store.session_notes(&id, &name, &notes, &next, &native)
             });
+        }
+        Form::RenameSession(id) => {
+            let (id, title) = (id.clone(), value(0));
+            s.change(move |core| core.store.rename_session(&id, &title));
+        }
+        Form::ArchiveSession(id) | Form::DeleteSession(id) => {
+            let action = if matches!(dialog.form, Form::ArchiveSession(_)) {
+                crate::workspace::RetireSession::Archive
+            } else {
+                crate::workspace::RetireSession::Delete
+            };
+            let id = id.clone();
+            s.request(move |core| core.retire_session(&id, action));
         }
         Form::Stop(id) => {
             let id = id.clone();

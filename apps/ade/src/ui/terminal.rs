@@ -1,3 +1,5 @@
+mod menu;
+
 use std::{rc::Rc, sync::Arc};
 
 use rune::{
@@ -5,9 +7,12 @@ use rune::{
 };
 
 use super::*;
-use crate::{agent, layout::Node};
+use crate::{domain::AgentState, layout::Node};
 use design::{divider_v, icons, keycaps, mark, provider_glyph, small_action};
 use rune_kit::{Badge, BadgeVariant, KeybindVariant};
+
+pub(super) use menu::sidebar_session_menu;
+use menu::{pane_session_menu, session_menu};
 
 const TERMINAL_PADDING: f32 = 12.0;
 
@@ -192,7 +197,7 @@ pub(super) fn header_tabs(s: &State, p: &Palette, k: &Kit) -> El {
                 .child(strip),
         )
         .child(
-            small_action(k, &icons::PLUS, "New terminal tab (⌘T)", new_shell)
+            small_action(k, &icons::PLUS, "New session", |s, _| s.open_new_session())
                 .key("new-terminal-tab"),
         )
         .child(el().key("terminal-tab-spacer").grow(1.0))
@@ -224,13 +229,6 @@ pub(super) fn workspace(s: &State, p: &Palette, k: &Kit) -> El {
         .w_full()
         .child(body)
         .child(status_bar(s, p, k))
-}
-
-fn new_shell(s: &mut State, _: &mut Tx) {
-    s.launch(Launch {
-        preset: "shell".into(),
-        ..Launch::default()
-    });
 }
 
 fn empty_workspace(s: &State, p: &Palette, k: &Kit) -> El {
@@ -271,7 +269,15 @@ fn empty_workspace(s: &State, p: &Palette, k: &Kit) -> El {
                     row()
                         .center_y()
                         .gap(8.0)
-                        .child(primary(k, "New shell", new_shell).key("empty-new-shell"))
+                        .child(
+                            primary(k, "New shell", |s, _| {
+                                s.launch(Launch {
+                                    preset: "shell".into(),
+                                    ..Launch::default()
+                                })
+                            })
+                            .key("empty-new-shell"),
+                        )
                         .child(design::outline_button(k, "Launch agent…", |s, _| {
                             s.dialog = Some(Dialog::new(Form::Palette, &[""]))
                         })),
@@ -551,17 +557,7 @@ fn pane(s: &State, p: &Palette, k: &Kit, id: &str) -> El {
     let provider = info
         .map(|session| provider_name(s, session))
         .unwrap_or("shell");
-    let observed = s
-        .agents
-        .get(id)
-        .and_then(|(_, activity)| activity.as_deref());
-    let dot = match observed {
-        Some("working" | "done") => p.green,
-        Some("waiting") => p.amber,
-        Some("error") => p.red,
-        _ if running => p.green,
-        _ => p.quiet,
-    };
+    let activity = info.and_then(|session| session.agent_state(s.agents.get(id)));
     let mut header = row()
         .key(format!("pane-header-{id}"))
         .drag_payload(PaneDrag(id.to_owned()))
@@ -590,15 +586,21 @@ fn pane(s: &State, p: &Palette, k: &Kit, id: &str) -> El {
             .truncate()
             .grow(1.0),
         );
-    if let Some(activity) = observed {
+    if let Some(activity) = activity {
         let variant = match activity {
-            "working" | "done" => BadgeVariant::Success,
-            "waiting" => BadgeVariant::Warning,
-            "error" => BadgeVariant::Danger,
+            AgentState::Done => BadgeVariant::Success,
+            AgentState::Attention => BadgeVariant::Warning,
+            AgentState::Failed => BadgeVariant::Danger,
             _ => BadgeVariant::Subtle,
         };
-        header = header.child(Badge::new(activity).variant(variant).non_live().build(k));
+        header = header.child(
+            Badge::new(activity.label())
+                .variant(variant)
+                .non_live()
+                .build(k),
+        );
     } else {
+        let dot = if running { p.green } else { p.quiet };
         header = header.child(el().size(6.0, 6.0).radius(3.0).fill(dot).help(if running {
             "Running"
         } else {
@@ -754,7 +756,9 @@ fn pane(s: &State, p: &Palette, k: &Kit, id: &str) -> El {
                 }
             }
         })
-        .on_secondary_press(move |s: &mut State, _, tx| session_menu(s, &context_id, tx));
+        .on_secondary_press(move |s: &mut State, point, tx| {
+            pane_session_menu(s, &context_id, point, tx)
+        });
     if let Some(error) = failure {
         terminal = terminal.child(label(error, 11.0, 500.0, p.red).wrap());
     }
@@ -979,7 +983,7 @@ fn block_geometry(value: &str) -> Option<[f32; 4]> {
 }
 
 fn ansi(color: vt100::Color, default: Color, dark: bool) -> Color {
-    // Exact VS Code Dark Modern and Orbit Light terminal palettes matching `apps/web/src/terminal-view.tsx`.
+    // VS Code Dark Modern and Orbit Light terminal palettes.
     const DARK: [u32; 16] = [
         0x2f3337, 0xcd3131, 0x0dbc79, 0xe5e510, 0x2472c8, 0xbc3fbc, 0x11a8cd, 0xe5e5e5, 0x85878e,
         0xf14c4c, 0x23d18b, 0xf5f543, 0x3b8eea, 0xd670d6, 0x29b8db, 0xe5e5e5,
@@ -1282,82 +1286,4 @@ pub(super) fn ime(s: &mut State, event: &Ime, tx: &mut Tx) -> bool {
         return true;
     }
     false
-}
-
-pub(super) fn session_menu(s: &mut State, id: &str, tx: &mut Tx) {
-    let Some(session) = s
-        .data
-        .sessions
-        .iter()
-        .find(|session| session.id == id)
-        .cloned()
-    else {
-        return;
-    };
-    let mut entries = vec![
-        ("open", "Open"),
-        ("info", "Session details"),
-        ("copy", "Copy terminal"),
-        ("find", "Find in terminal"),
-        ("pin", if session.pinned { "Unpin" } else { "Pin" }),
-        ("zoom-in", "Increase pane text"),
-        ("zoom-out", "Decrease pane text"),
-    ];
-    if session.status == "running" {
-        entries.push(("stop", "Stop session"));
-    } else if session.archived {
-        entries.push(("restore", "Restore session"));
-    } else {
-        entries.extend([
-            ("restart", "Restart session"),
-            ("archive", "Archive session"),
-        ]);
-        if agent::is_provider(&session.preset) || session.native_provider.is_some() {
-            entries.push(("resume", "Resume exact conversation"));
-        }
-    }
-    if agent::is_provider(&session.preset) || session.native_provider.is_some() {
-        entries.push(("new-task", "Create task from session"));
-        entries.push(("link", "Link to task…"));
-        if session.task_id.is_some() {
-            entries.push(("unlink", "Unlink from task"));
-        }
-    }
-    let menu = PopupMenu::picker(entries, "");
-    tx.popup_menu(
-        menu,
-        format!("terminal-{id}"),
-        move |s: &mut State, action, tx| {
-            let id = session.id.clone();
-            match action {
-                Some("open") => s.show_session(id),
-                Some("info") => {
-                    s.dialog = Some(Dialog::new(
-                        Form::Session(id),
-                        &[
-                            &session.title,
-                            &session.notes,
-                            &session.next_action,
-                            session.native_id.as_deref().unwrap_or(""),
-                        ],
-                    ))
-                }
-                Some("copy") => copy_selection(s, &id, tx),
-                Some("find") => s.dialog = Some(Dialog::new(Form::Find(id), &[""])),
-                Some("zoom-in") => *s.pane_zoom.entry(id).or_default() += 1.0,
-                Some("zoom-out") => *s.pane_zoom.entry(id).or_default() -= 1.0,
-                Some("pin") => s.change(move |core| core.store.pin_session(&id, !session.pinned)),
-                Some("stop") => s.dialog = Some(Dialog::new(Form::Stop(id), &[])),
-                Some("restart") => s.dialog = Some(Dialog::new(Form::Restart(id, false), &[""])),
-                Some("resume") => s.dialog = Some(Dialog::new(Form::Restart(id, true), &["", ""])),
-                Some("archive" | "restore") => {
-                    s.change(move |core| core.store.archive_session(&id, !session.archived))
-                }
-                Some("new-task") => super::panels::task_from_session(s, &session),
-                Some("link") => s.dialog = Some(Dialog::new(Form::Link(id), &[""])),
-                Some("unlink") => s.change(move |core| core.store.link_session(&id, None)),
-                _ => {}
-            }
-        },
-    );
 }

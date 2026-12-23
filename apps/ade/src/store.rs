@@ -65,25 +65,29 @@ impl Store {
     pub fn open(root: &Path) -> Result<Self> {
         let mut store = Self::connect(root)?;
         migrate::run(&mut store.db)?;
-        store.provider_table()?;
+        store.native_session_tables()?;
         Ok(store)
     }
 
     pub fn open_for_runtime(root: &Path) -> Result<Self> {
         let mut store = Self::connect(root)?;
         store.claim_runtime()?;
-        if let Err(error) = migrate::run(&mut store.db).and_then(|()| store.provider_table()) {
+        if let Err(error) = migrate::run(&mut store.db).and_then(|()| store.native_session_tables())
+        {
             store.shutdown()?;
             return Err(error);
         }
         Ok(store)
     }
 
-    fn provider_table(&self) -> Result<()> {
+    fn native_session_tables(&self) -> Result<()> {
         self.db.execute_batch(
             "CREATE TABLE IF NOT EXISTS native_terminal_providers (
             session_id TEXT PRIMARY KEY REFERENCES terminal_sessions(id) ON DELETE CASCADE,
             provider TEXT NOT NULL CHECK(provider IN ('codex','claude','antigravity','opencode'))
+        );
+        CREATE TABLE IF NOT EXISTS native_unread_sessions (
+            session_id TEXT PRIMARY KEY REFERENCES terminal_sessions(id) ON DELETE CASCADE
         );",
         )?;
         Ok(())
@@ -112,8 +116,8 @@ impl Store {
                 WHERE id=?1 AND native_session_source!='manual'",[id])?;
         }
         tx.execute(
-            "UPDATE terminal_sessions SET is_agent_session=1 WHERE id=?1",
-            [id],
+            "UPDATE terminal_sessions SET is_agent_session=1,last_used_at=?2 WHERE id=?1",
+            params![id, now()],
         )?;
         tx.commit()?;
         Ok(true)
@@ -358,7 +362,7 @@ impl Store {
                 now(),
                 session.native_id,
                 native_source,
-                crate::agent::is_provider(&session.preset)
+                session.is_agent_session
             ],
         )?;
         Ok(())
@@ -413,21 +417,21 @@ impl Store {
             !archived || session.status != "running",
             "Stop the session before archiving"
         );
-        self.db.unchecked_transaction().and_then(|transaction| {
-            transaction.execute(
-                "UPDATE terminal_sessions SET archived=?2 WHERE id=?1",
-                params![id, archived],
-            )?;
-            if archived {
-                let scope = session
-                    .worktree
-                    .as_deref()
-                    .and_then(Path::to_str)
-                    .unwrap_or("");
-                detach(&transaction, &session.project_id, scope, id)?;
-            }
-            transaction.commit()
-        })?;
+        let tx = self.db.unchecked_transaction()?;
+        tx.execute(
+            "UPDATE terminal_sessions SET archived=?2 WHERE id=?1",
+            params![id, archived],
+        )?;
+        if archived {
+            let scope = session
+                .worktree
+                .as_deref()
+                .map(path_text)
+                .transpose()?
+                .unwrap_or("");
+            detach(&tx, &session.project_id, scope, id)?;
+        }
+        tx.commit()?;
         Ok(())
     }
 
@@ -436,6 +440,50 @@ impl Store {
             "UPDATE terminal_sessions SET pinned=?2 WHERE id=?1",
             params![id, pinned],
         )?)
+    }
+
+    pub fn rename_session(&self, id: &str, title: &str) -> Result<()> {
+        ensure!(!title.trim().is_empty(), "Enter a session name");
+        changed(self.db.execute(
+            "UPDATE terminal_sessions SET title=?2,title_mode='manual',updated_at=?3,
+             revision=revision+1 WHERE id=?1",
+            params![id, title.trim(), now()],
+        )?)
+    }
+
+    pub fn mark_session_unread(&self, id: &str, unread: bool) -> Result<()> {
+        if unread {
+            self.db.execute(
+                "INSERT INTO native_unread_sessions VALUES (?1)
+                ON CONFLICT(session_id) DO NOTHING",
+                [id],
+            )?;
+        } else {
+            self.db.execute(
+                "DELETE FROM native_unread_sessions WHERE session_id=?1",
+                [id],
+            )?;
+        }
+        Ok(())
+    }
+
+    pub fn delete_session(&self, id: &str) -> Result<()> {
+        let session = self.session(id)?;
+        ensure!(
+            session.status != "running",
+            "Stop the session before deleting it"
+        );
+        let scope = session
+            .worktree
+            .as_deref()
+            .map(path_text)
+            .transpose()?
+            .unwrap_or("");
+        let tx = self.db.unchecked_transaction()?;
+        detach(&tx, &session.project_id, scope, id)?;
+        changed(tx.execute("DELETE FROM terminal_sessions WHERE id=?1", [id])?)?;
+        tx.commit()?;
+        Ok(())
     }
 
     pub fn layout(&self, project: &str, scope: Option<&Path>) -> Result<Layout> {
@@ -583,7 +631,9 @@ fn project_row(row: &Row<'_>) -> rusqlite::Result<Project> {
 
 const SESSION_QUERY: &str = "SELECT id,project_id,title,preset,command,cwd,worktree_path,status,
     linked_task_id,native_session_id,archived,pinned,notes,next_action,error,coalesce(last_used_at,updated_at),
-    (SELECT provider FROM native_terminal_providers WHERE session_id=terminal_sessions.id)
+    (SELECT provider FROM native_terminal_providers WHERE session_id=terminal_sessions.id),
+    exit_code, EXISTS(SELECT 1 FROM native_unread_sessions WHERE session_id=terminal_sessions.id),
+    is_agent_session
     FROM terminal_sessions";
 
 fn session_row(row: &Row<'_>) -> rusqlite::Result<Session> {
@@ -605,6 +655,9 @@ fn session_row(row: &Row<'_>) -> rusqlite::Result<Session> {
         error: row.get(14)?,
         last_used: row.get(15)?,
         native_provider: row.get(16)?,
+        exit_code: row.get(17)?,
+        unread: row.get(18)?,
+        is_agent_session: row.get(19)?,
     })
 }
 

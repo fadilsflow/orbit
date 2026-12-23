@@ -64,6 +64,12 @@ pub struct Launch {
 
 type AgentEvents = Vec<(String, agent::hooks::Event)>;
 
+#[derive(Clone, Copy)]
+pub enum RetireSession {
+    Archive,
+    Delete,
+}
+
 pub struct Workspace {
     pub store: Store,
     pub terminals: Terminals,
@@ -75,6 +81,7 @@ pub struct Workspace {
     monitor: Option<std::sync::mpsc::Receiver<Result<AgentEvents>>>,
     opencode_before: HashMap<String, HashSet<String>>,
     provider_notes: Vec<String>,
+    retiring: HashMap<String, RetireSession>,
 }
 
 impl Workspace {
@@ -95,6 +102,7 @@ impl Workspace {
             monitor: None,
             opencode_before: HashMap::new(),
             provider_notes: Vec::new(),
+            retiring: HashMap::new(),
         })
     }
 
@@ -220,6 +228,10 @@ impl Workspace {
     }
 
     pub fn select(&mut self, scope: Scope) -> Result<Update> {
+        ensure!(
+            !self.store.project(&scope.project)?.archived,
+            "Restore the archived project first"
+        );
         let mut settings = self.store.preferences()?;
         settings.active_project_id = Some(scope.project.clone());
         settings.active_worktree_path = scope.worktree.clone();
@@ -307,10 +319,10 @@ impl Workspace {
     pub fn show_session(&mut self, id: &str) -> Result<Update> {
         let session = self.store.session(id)?;
         ensure!(!session.archived, "Restore the archived session first");
-        self.store.db.execute(
-            "UPDATE terminal_sessions SET last_used_at=?2 WHERE id=?1",
-            rusqlite::params![id, now()],
-        )?;
+        ensure!(
+            !self.store.project(&session.project_id)?.archived,
+            "Restore the archived project first"
+        );
         let scope = Scope {
             project: session.project_id,
             worktree: session.worktree,
@@ -325,6 +337,7 @@ impl Workspace {
         settings.active_project_id = Some(scope.project.clone());
         settings.active_worktree_path = scope.worktree.clone();
         self.store.save_preferences(&settings)?;
+        self.store.mark_session_unread(id, false)?;
         let frames = self.layout_frames(&layout)?;
         Ok(Update {
             workspace: Some((scope, layout)),
@@ -374,6 +387,7 @@ impl Workspace {
             options.custom.as_deref(),
             mode,
         )?;
+        let is_agent_session = agent::is_provider(&options.preset);
         let session = Session {
             id: Uuid::new_v4().to_string(),
             project_id: project.id.clone(),
@@ -383,11 +397,14 @@ impl Workspace {
             cwd,
             worktree: scope.worktree.clone(),
             status: "running".into(),
+            exit_code: None,
             task_id: options.task,
             native_id: assigned.clone(),
             native_provider: None,
+            is_agent_session,
             archived: false,
             pinned: false,
+            unread: false,
             notes: String::new(),
             next_action: String::new(),
             error: None,
@@ -402,6 +419,7 @@ impl Workspace {
             None,
             settings.scrollback,
             terminal::geometry(32, 110),
+            is_agent_session.then_some(session.preset.as_str()),
         )?;
         let mut layout = self
             .store
@@ -485,6 +503,14 @@ impl Workspace {
     pub fn restart(&mut self, id: &str, resume: bool, concurrent: bool) -> Result<Update> {
         let session = self.store.session(id)?;
         if self.terminals.live.contains_key(id) {
+            if resume && let Some(terminal) = self.terminals.live.get_mut(id) {
+                terminal.resume_agent(
+                    session
+                        .native_provider
+                        .as_deref()
+                        .unwrap_or(&session.preset),
+                );
+            }
             return self.show_session(id);
         }
         ensure!(!session.archived, "Restore the archived session first");
@@ -529,7 +555,13 @@ impl Workspace {
         let (events, warning) =
             agent::hooks::Events::prepare(&self.store.root, &mut command, preset)?;
         let baseline = self.opencode_baseline(&settings, &session, resume);
-        let terminal = Terminal::spawn(command, snapshot, settings.scrollback, size)?;
+        let terminal = Terminal::spawn(
+            command,
+            snapshot,
+            settings.scrollback,
+            size,
+            agent::is_provider(preset).then_some(preset),
+        )?;
         let tx = self.store.db.unchecked_transaction()?;
         self.store.session_status(id, "running", None, None)?;
         if !resume && agent::is_provider(preset) {
@@ -549,12 +581,22 @@ impl Workspace {
     }
 
     pub fn input(&mut self, id: &str, bytes: Vec<u8>) -> Result<Update> {
+        let active_provider = self
+            .terminals
+            .live
+            .get(id)
+            .and_then(|term| term.process.as_ref())
+            .map(|(provider, _)| provider.clone());
         let term = self
             .terminals
             .live
             .get_mut(id)
             .context("The terminal has exited")?;
         term.input(bytes)?;
+        if term.process.as_ref().map(|(provider, _)| provider) != active_provider.as_ref() {
+            term.activity = None;
+            term.activity_from_osc = false;
+        }
         term.screen.scroll(isize::MIN);
         term.dirty = true;
         Ok(Update::default())
@@ -595,12 +637,41 @@ impl Workspace {
     }
 
     pub fn stop(&mut self, id: &str) -> Result<Update> {
-        let processes = agent::processes()?;
         if let Some(terminal) = self.terminals.live.get_mut(id) {
+            let processes = agent::processes()?;
             terminal.refresh_process(&processes);
             terminal.stop()?;
         }
         Ok(Update::default())
+    }
+
+    pub fn retire_session(&mut self, id: &str, action: RetireSession) -> Result<Update> {
+        if self.terminals.live.contains_key(id) {
+            ensure!(
+                !self.retiring.contains_key(id),
+                "This session is already closing"
+            );
+            self.stop(id)?;
+            self.retiring.insert(id.into(), action);
+            return Ok(Update::default());
+        }
+        self.finish_retiring(id, action)?;
+        Ok(Update {
+            data: Some(self.data()?),
+            exits: vec![id.into()],
+            ..Update::default()
+        })
+    }
+
+    fn finish_retiring(&mut self, id: &str, action: RetireSession) -> Result<()> {
+        match action {
+            RetireSession::Archive => self.store.archive_session(id, true),
+            RetireSession::Delete => {
+                self.store.delete_session(id)?;
+                self.terminals.history.remove(id);
+                Ok(())
+            }
+        }
     }
 
     pub fn tick(&mut self) -> Result<Update> {
@@ -678,6 +749,11 @@ impl Workspace {
             self.terminals.live.remove(&id);
             self.hook_files.remove(&id);
             self.opencode_before.remove(&id);
+            if let Some(action) = self.retiring.remove(&id)
+                && let Err(error) = self.finish_retiring(&id, action)
+            {
+                update.message = Some(format!("Could not close session history: {error:#}"));
+            }
             update.data = Some(self.data()?);
         }
         let agents = self
@@ -845,6 +921,7 @@ impl Workspace {
             {
                 continue;
             }
+            let active_provider = term.process.as_ref().map(|(provider, _)| provider.clone());
             let session = self.store.session(&id)?;
             if let Some(cwd) = &event.cwd {
                 let project = self.store.project(&session.project_id)?;
@@ -858,7 +935,9 @@ impl Workspace {
             {
                 term.activity = (activity != "idle").then_some(activity);
             }
-            if let Some(title) = event.title {
+            if active_provider.as_deref() == Some(event.provider.as_str())
+                && let Some(title) = event.title
+            {
                 changed |= self.store.db.execute(
                     "UPDATE terminal_sessions SET title=?2,title_mode='prompt',updated_at=?3
                     WHERE id=?1 AND title_mode='default'",

@@ -439,7 +439,7 @@ fn decode(provider: &str, fallback: &str, data: &Value) -> Result<Option<Event>>
             Some("error")
         }
         "Stop" => Some("done"),
-        "SessionEnd" => Some("idle"),
+        "SessionEnd" => Some("stopped"),
         "PostInvocation" => None,
         _ => return Ok(None),
     };

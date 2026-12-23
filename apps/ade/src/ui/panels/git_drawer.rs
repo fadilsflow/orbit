@@ -2,6 +2,48 @@ use super::*;
 use design::{badge, divider_h, icons, small_action};
 use rune_kit::{BadgeVariant, diff::DiffView, shell::SidebarRow};
 
+fn worktrees(status: &git::Status, scope: &Scope, p: &Palette, k: &Kit) -> El {
+    let mut section = col()
+        .w_full()
+        .gap(4.0)
+        .child(label("Worktrees", 11.5, 640.0, p.ink).px(4.0).py(4.0));
+    for tree in &status.worktrees {
+        let path = tree.path.clone();
+        let name = if tree.primary {
+            "Main checkout"
+        } else {
+            tree.branch
+                .as_deref()
+                .or_else(|| path.file_name().and_then(|name| name.to_str()))
+                .unwrap_or("Detached checkout")
+        };
+        let checkout = Scope {
+            project: scope.project.clone(),
+            worktree: (!tree.primary).then(|| path.clone()),
+        };
+        let mut entry = row().w_full().center_y().gap(3.0).child(
+            SidebarRow::new(name)
+                .height(29.0)
+                .selected(scope == &checkout)
+                .on_select(move |s: &mut State, _| s.select(checkout.clone()))
+                .build(k)
+                .help(path.display().to_string())
+                .grow(1.0)
+                .min_w(0.0),
+        );
+        if !tree.primary && !tree.locked {
+            entry = entry.child(small_action(
+                k,
+                &icons::TRASH,
+                "Remove worktree",
+                move |s, _| s.dialog = Some(Dialog::new(Form::RemoveWorktree(path.clone()), &[""])),
+            ));
+        }
+        section = section.child(entry);
+    }
+    section.child(divider_h(k))
+}
+
 pub(in crate::ui) fn git_drawer(s: &State, p: &Palette, k: &Kit) -> El {
     let mut content = col()
         .key("git-drawer")
@@ -64,6 +106,9 @@ pub(in crate::ui) fn git_drawer(s: &State, p: &Palette, k: &Kit) -> El {
     }
     let mut files = col().w_full().gap(4.0);
     if let (Some(status), Some(scope)) = (&s.git, &s.scope) {
+        if !status.worktrees.is_empty() {
+            files = files.child(worktrees(status, scope, p, k));
+        }
         for (heading, staged) in [("Staged", true), ("Changes", false)] {
             let changed: Vec<_> = status
                 .files

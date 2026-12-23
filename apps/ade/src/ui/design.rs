@@ -30,7 +30,7 @@ pub(super) struct Palette {
 }
 
 impl Palette {
-    /// Authentic VS Code Dark Modern and Orbit Light tokens matching `apps/web/src/workspace.css`.
+    /// VS Code Dark Modern and Orbit Light workspace colors.
     pub fn new(dark: bool) -> Self {
         let [
             canvas,

@@ -754,7 +754,7 @@ fn task_detail(s: &State, task: &Task, p: &Palette, k: &Kit) -> El {
         );
     } else {
         for session in linked_sessions {
-            body = body.child(session_row(s, session, p, k));
+            body = body.child(session_row(s, session, false, p, k));
         }
     }
     if let Some(last) = s

@@ -235,11 +235,15 @@ fn read_rollout(path: &Path, cwd: &Path) -> Result<Option<Event>> {
             Some("task_complete" | "turn_complete" | "turn_aborted")
                 if turn.is_none() || id.is_none() || turn.as_deref() == id =>
             {
-                activity = Some(if payload["error"].is_null() || payload["error"] == false {
-                    "done"
-                } else {
-                    "error"
-                });
+                activity = Some(
+                    if !payload["error"].is_null() && payload["error"] != false {
+                        "error"
+                    } else if payload["type"] == "turn_aborted" {
+                        "stopped"
+                    } else {
+                        "done"
+                    },
+                );
             }
             _ => {}
         }

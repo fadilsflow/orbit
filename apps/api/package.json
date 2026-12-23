@@ -6,18 +6,13 @@
   "scripts": {
     "dev": "node --watch src/main.ts",
     "start": "node src/main.ts",
-    "build": "node --check src/main.ts",
-    "test": "vp test run --passWithNoTests"
+    "build": "node --check src/main.ts"
   },
   "dependencies": {
-    "@effect/platform-node": "catalog:",
-    "@effect/sql-pg": "catalog:",
     "@orbit/contracts": "workspace:*",
-    "@orbit/shared": "workspace:*",
-    "effect": "catalog:"
+    "@orbit/shared": "workspace:*"
   },
   "devDependencies": {
-    "@effect/vitest": "catalog:",
     "@types/node": "catalog:"
   }
 }

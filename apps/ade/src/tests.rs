@@ -13,16 +13,45 @@ use tempfile::tempdir;
 
 use crate::{
     agent,
-    domain::{Preferences, Task},
+    domain::{AgentState, Preferences, Task},
     git,
     layout::{Direction, Layout},
     store::Store,
     terminal::{Screen, Terminal, geometry},
-    workspace::{Launch, Scope, Workspace},
+    workspace::{Launch, RetireSession, Scope, Workspace},
 };
 
 fn root() -> Result<tempfile::TempDir> {
     Ok(tempfile::Builder::new().prefix("orbit-test-").tempdir()?)
+}
+
+#[test]
+fn unified_sidebar_preferences_round_trip_without_migrating_sessions() -> Result<()> {
+    let root = root()?;
+    let store = Store::open(root.path())?;
+    let mut preferences = store.preferences()?;
+    assert!(!preferences.sidebar_group_by_project);
+    assert!(!preferences.sidebar_active_only);
+    preferences.sidebar_group_by_project = true;
+    preferences.sidebar_active_only = true;
+    preferences.sidebar_project_filter = Some("project-stable-id".into());
+    preferences
+        .sidebar_expanded_projects
+        .insert("project-stable-id".into(), false);
+    store.save_preferences(&preferences)?;
+    let restored = store.preferences()?;
+    assert!(restored.sidebar_group_by_project);
+    assert!(restored.sidebar_active_only);
+    assert_eq!(
+        restored.sidebar_project_filter.as_deref(),
+        Some("project-stable-id")
+    );
+    assert_eq!(
+        restored.sidebar_expanded_projects.get("project-stable-id"),
+        Some(&false)
+    );
+    assert!(store.sessions()?.is_empty());
+    store.shutdown()
 }
 
 fn git_cmd(dir: &Path, args: &[&str]) -> Result<()> {
@@ -74,6 +103,11 @@ fn upgrades_legacy_layouts_without_losing_session_data() -> Result<()> {
     assert_eq!(store.sessions()?.len(), 2);
     assert_eq!(store.preferences()?.theme, "dark");
     assert_eq!(store.preferences()?.shortcuts["newSession"], "Mod+Y");
+    assert_eq!(store.preferences()?.shortcuts["zoomIn"], "Mod+=");
+    assert_eq!(store.preferences()?.shortcuts["zoomOut"], "Mod+-");
+    assert_eq!(store.preferences()?.shortcuts["zoomReset"], "Mod+0");
+    assert_eq!(store.preferences()?.shortcuts["selectTab1"], "Mod+1");
+    assert_eq!(store.preferences()?.shortcuts["selectTab9"], "Mod+9");
     assert_eq!(store.preferences()?.extra["futureSetting"], true);
     assert_eq!(store.snapshot("a")?.unwrap().data, "Saved terminal output");
     assert_eq!(store.commands()?[0].command, "git status");
@@ -96,9 +130,39 @@ fn upgrades_legacy_layouts_without_losing_session_data() -> Result<()> {
             .db
             .query_row("SELECT count(*) FROM schema_migrations", [], |r| r
                 .get::<_, i64>(0))?,
-        10
+        11
     );
     store.shutdown()
+}
+
+#[test]
+fn shortcut_chords_normalize_shifted_symbols_and_zoom_keys() {
+    use rune::{Key, KeyEvent, Mods};
+
+    let chord = |key: Key, mods: Mods| crate::ui::shortcut_chord(&KeyEvent { key, mods });
+    let cmd = Mods {
+        cmd: true,
+        ..Mods::NONE
+    };
+    let cmd_shift = Mods { shift: true, ..cmd };
+    assert_eq!(
+        chord(Key::Command('}'), cmd_shift),
+        Some("Mod+Shift+]".into())
+    );
+    assert_eq!(
+        chord(Key::Command('{'), cmd_shift),
+        Some("Mod+Shift+[".into())
+    );
+    assert_eq!(chord(Key::Command('+'), cmd_shift), Some("Mod+=".into()));
+    assert_eq!(chord(Key::Command('='), cmd), Some("Mod+=".into()));
+    assert_eq!(chord(Key::Command('-'), cmd), Some("Mod+-".into()));
+    assert_eq!(chord(Key::Command('0'), cmd), Some("Mod+0".into()));
+    assert_eq!(chord(Key::Command('1'), cmd), Some("Mod+1".into()));
+    assert_eq!(chord(Key::Command('9'), cmd), Some("Mod+9".into()));
+    assert_eq!(
+        chord(Key::Command('g'), cmd_shift),
+        Some("Mod+Shift+G".into())
+    );
 }
 
 #[test]
@@ -109,7 +173,7 @@ fn store_rejects_future_schema_and_concurrent_owner() -> Result<()> {
     assert!(Store::open(root.path()).is_err());
     store
         .db
-        .execute("INSERT INTO schema_migrations VALUES (11,'test')", [])?;
+        .execute("INSERT INTO schema_migrations VALUES (12,'test')", [])?;
     store.shutdown()?;
     assert!(
         Store::open(root.path())
@@ -214,7 +278,7 @@ fn captures_alternate_screen_with_exact_geometry() -> Result<()> {
         "-c",
         "printf 'normal\\033[?1049h\\033[2J\\033[Halternate'; sleep 30",
     ]);
-    let mut terminal = Terminal::spawn(command, None, 100, size)?;
+    let mut terminal = Terminal::spawn(command, None, 100, size, None)?;
     let until = Instant::now() + Duration::from_secs(3);
     while !terminal.screen.contents().contains("alternate") && Instant::now() < until {
         terminal.tick()?;
@@ -235,6 +299,170 @@ fn captures_alternate_screen_with_exact_geometry() -> Result<()> {
         thread::sleep(Duration::from_millis(15));
     }
     anyhow::bail!("PTY child did not stop")
+}
+
+#[test]
+fn shell_joins_agent_history_only_after_a_foreground_provider_runs() -> Result<()> {
+    let root = root()?;
+    let repo = root.path().join("project");
+    fs::create_dir(&repo)?;
+    let provider = root.path().join("opencode");
+    fs::copy("/bin/cat", &provider)?;
+    #[cfg(target_os = "macos")]
+    {
+        // A copy outside /bin cannot run with the original platform signature.
+        let status = Command::new("/usr/bin/codesign")
+            .args(["--force", "--sign", "-"])
+            .arg(&provider)
+            .output()?;
+        anyhow::ensure!(
+            status.status.success(),
+            "Could not sign the PTY test fixture"
+        );
+    }
+    let mut core = Workspace::open(root.path())?;
+    let project = core.store.add_project(&repo)?;
+    let scope = Scope {
+        project,
+        worktree: None,
+    };
+    let id = core
+        .start(
+            scope.clone(),
+            Launch {
+                preset: "custom".into(),
+                custom: Some(format!(
+                    "read -r line; '{}' ; read -r line",
+                    provider.display()
+                )),
+                ..Launch::default()
+            },
+        )?
+        .focus
+        .context("Session did not open")?;
+    assert_eq!(core.store.session(&id)?.agent_state(None), None);
+
+    core.input(&id, b"launch\n".to_vec())?;
+    let until = Instant::now() + Duration::from_secs(4);
+    while core.store.session(&id)?.native_provider.is_none() && Instant::now() < until {
+        core.tick()?;
+        thread::sleep(Duration::from_millis(20));
+    }
+    let terminal = &core.terminals.live[&id];
+    let processes = agent::processes()?;
+    let owned = agent::descendants(&processes, terminal.pid);
+    let observed: Vec<_> = processes
+        .iter()
+        .filter(|row| owned.contains(&row.pid))
+        .map(|row| (&row.name, row.pid, row.group, row.foreground))
+        .collect();
+    assert_eq!(
+        core.store.session(&id)?.native_provider.as_deref(),
+        Some("opencode"),
+        "{observed:?}"
+    );
+    assert_eq!(core.store.sessions()?.len(), 1);
+
+    core.input(&id, vec![4])?;
+    let until = Instant::now() + Duration::from_secs(4);
+    while core.terminals.live[&id].process.is_some() && Instant::now() < until {
+        core.tick()?;
+        thread::sleep(Duration::from_millis(20));
+    }
+    let session = core.store.session(&id)?;
+    assert_eq!(session.status, "running");
+    assert!(core.terminals.live[&id].process.is_none());
+    assert_eq!(session.agent_state(None), Some(AgentState::Stopped));
+    core.shutdown()
+}
+
+#[test]
+fn agent_activity_and_sidebar_actions_preserve_local_history() -> Result<()> {
+    let root = root()?;
+    let repo = root.path().join("project");
+    fs::create_dir(&repo)?;
+    let mut core = Workspace::open(root.path())?;
+    let project = core.store.add_project(&repo)?;
+    let scope = Scope {
+        project,
+        worktree: None,
+    };
+    let mut preferences = core.store.preferences()?;
+    let codex = preferences.presets.get_mut("codex").unwrap();
+    codex.executable = "/bin/sh".into();
+    codex.args = vec![
+        "-c".into(),
+        "while read -r activity; do printf '\\033]7501;app=codex:state=%s\\007' \"$activity\"; done".into(),
+    ];
+    core.store.save_preferences(&preferences)?;
+    let id = core
+        .start(
+            scope.clone(),
+            Launch {
+                preset: "codex".into(),
+                ..Launch::default()
+            },
+        )?
+        .focus
+        .context("Agent did not open")?;
+    assert_eq!(
+        core.store.session(&id)?.agent_state(None),
+        Some(AgentState::Ready)
+    );
+    for (input, expected) in [
+        ("working\n", AgentState::Working),
+        ("blocked\n", AgentState::Attention),
+        ("done\n", AgentState::Done),
+        ("error\n", AgentState::Failed),
+    ] {
+        core.input(&id, input.as_bytes().to_vec())?;
+        let until = Instant::now() + Duration::from_secs(3);
+        loop {
+            core.tick()?;
+            let term = &core.terminals.live[&id];
+            let observed = ("codex".into(), term.activity.clone());
+            if core.store.session(&id)?.agent_state(Some(&observed)) == Some(expected) {
+                break;
+            }
+            anyhow::ensure!(
+                Instant::now() < until,
+                "Missing agent activity {expected:?}"
+            );
+            thread::sleep(Duration::from_millis(15));
+        }
+    }
+    core.store.rename_session(&id, "  Review changes  ")?;
+    core.store.pin_session(&id, true)?;
+    core.store.mark_session_unread(&id, true)?;
+    assert!(core.store.session(&id)?.unread);
+    core.show_session(&id)?;
+    assert!(!core.store.session(&id)?.unread);
+    core.store.mark_session_unread(&id, true)?;
+
+    core.retire_session(&id, RetireSession::Archive)?;
+    let until = Instant::now() + Duration::from_secs(4);
+    while core.terminals.live.contains_key(&id) && Instant::now() < until {
+        core.tick()?;
+        thread::sleep(Duration::from_millis(20));
+    }
+    let archived = core.store.session(&id)?;
+    assert!(archived.archived);
+    assert_eq!(archived.agent_state(None), Some(AgentState::Stopped));
+    assert!(core.store.layout(&scope.project, None)?.root.is_none());
+    assert!(core.store.snapshot(&id)?.is_some());
+    core.shutdown()?;
+
+    let mut core = Workspace::open(root.path())?;
+    let archived = core.store.session(&id)?;
+    assert_eq!(archived.title, "Review changes");
+    assert!(archived.pinned && archived.unread);
+    core.store.archive_session(&id, false)?;
+    core.show_session(&id)?;
+    core.retire_session(&id, RetireSession::Delete)?;
+    assert!(core.store.session(&id).is_err());
+    assert!(core.store.snapshot(&id)?.is_none());
+    assert!(core.store.layout(&scope.project, None)?.root.is_none());
+    core.shutdown()
 }
 
 #[test]

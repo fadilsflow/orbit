@@ -19,6 +19,7 @@ install -m 755 "${CARGO_TARGET_DIR:-target}/release/orbit-ade" "$bundle/Contents
 install -m 644 apps/ade/Info.plist "$bundle/Contents/Info.plist"
 install -m 644 NOTICE "$bundle/Contents/Resources/NOTICE"
 install -m 644 LICENSE "$bundle/Contents/Resources/LICENSE"
+install -m 644 apps/ade/fonts/JetBrainsMono-OFL.txt "$bundle/Contents/Resources/JetBrainsMono-OFL.txt"
 
 iconset="$stage/Orbit.iconset"
 mkdir -p "$iconset"

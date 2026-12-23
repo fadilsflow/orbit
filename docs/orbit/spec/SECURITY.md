@@ -3,9 +3,9 @@
 ## Authentication & sessions (Effect-managed, no external Clerk dependency)
 
 - Orbit ships with **no third-party Clerk / T3 Connect relay dependency**.
-- **Central API (`apps/api`):** web uses secure `HttpOnly` / `SameSite` cookies; desktop uses system browser + PKCE/state + single-use code exchange and revocation. OS-backed secure storage only on desktop (disable insecure Linux fallback). Email verification/recovery, device registration/revocation; MFA proposed P1.
+- **Planned central authentication (`apps/api`):** web uses secure `HttpOnly` / `SameSite` cookies; desktop uses system browser + PKCE/state + single-use code exchange and revocation. OS-backed secure storage only on desktop (disable insecure Linux fallback). Email verification/recovery, device registration/revocation; MFA proposed P1.
 - **Native local ADE (`apps/ade`).** Runs the UI and local workspace services in the same process. The native ADE uses no HTTP or WebSocket listener. SQLite and provider hook files use user-private filesystem permissions. Project and worktree operations revalidate their registered scope before touching the checkout.
-- **Legacy local ADE (`apps/server`).** Binds strictly to `127.0.0.1` by default. Both local runtimes coordinate exclusive ownership of the same workspace database.
+- The workspace lease prevents concurrent runtime ownership of the same SQLite database.
 
 ## Authorization & RBAC (fail closed)
 
@@ -22,7 +22,6 @@
 
 ## Desktop & runtime isolation
 
-- Electron: `sandbox: true`, `contextIsolation: true`, `nodeIntegration: false`, CSP, restricted navigation, `setWindowOpenHandler(() => ({ action: "deny" }))`, strict IPC sender & payload validation, no raw IPC exposure.
 - Sanitize all agent-rendered markdown/HTML before display.
 - Agent sandbox presets are only trusted when enforced by the provider CLI/SDK; generic PTY shells carry the user's OS privileges. Minimize inherited environment variables.
 

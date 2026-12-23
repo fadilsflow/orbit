@@ -4,7 +4,7 @@
       {
         "name": "@effect/language-service",
         "diagnostics": false,
-        "namespaceImportPackages": ["@effect/platform-node", "effect"],
+        "namespaceImportPackages": ["effect"],
         "effectFn": ["span", "inferred-span", "suggested-span"]
       }
     ]

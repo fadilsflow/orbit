@@ -1,8 +1,8 @@
 # Data model (logical, migrations staged by phase)
 
-## Local database (`apps/server` — Node `node:sqlite`, WAL + foreign keys)
+## Local database (`apps/ade` with `rusqlite`, WAL + foreign keys)
 
-- **Implemented Phase 00–01 (migrations v1–v10, additive):**
+- **Implemented Phase 00–01 (migrations v1–v11, additive):**
   - `schema_migrations(version, applied_at)`
   - `projects(id, name, repo_path, created_at, pinned, archived, position, appearance)`
   - `terminal_sessions(id, project_id, title, preset, command, cwd, worktree_path, branch, status, exit_code, linked_task_id, created_at, updated_at, pinned, position, notes, next_action, error, revision, resume_id, title_mode, is_agent_session, archived, last_used_at, native_session_id, native_session_source)` + indexes `idx_terminal_sessions_project_updated`, `idx_terminal_sessions_linked_task`, `idx_terminal_sessions_archived`
@@ -17,12 +17,14 @@
   - `task_checklist_items(id, task_id, text, done, position)`
   - `task_notes(id, task_id, text, created_at)`
   - `task_activity(id, task_id, kind, text, created_at)`
+  - `native_terminal_providers(session_id, provider)`
+  - `native_unread_sessions(session_id)`
 - **Planned Phase 02:**
   - `sync_outbox`, `sync_cursors` (metadata-only sync with `@orbit/api`)
 - Deleting a task unlinks `terminal_sessions.linked_task_id` (`SET NULL` in transaction) and never deletes Agent Sessions. Archiving a session sets `archived = 1` while retaining history and `native_session_id`.
 - Credentials live strictly in OS-backed secure storage.
 
-## Central database (`apps/api` — PostgreSQL via `@effect/sql-pg`)
+## Planned central database (`apps/api` — PostgreSQL via `@effect/sql-pg`)
 
 - **Identity & Auth (Effect-managed):** `users`, `auth_sessions`, `auth_accounts`, `auth_verifications`, `workspaces`, `workspace_members`, `roles`, `permissions`, `role_permissions`, `invitations`.
 - **Projects:** `projects`, `project_members`, `repositories`, `environments`, `project_milestones`.

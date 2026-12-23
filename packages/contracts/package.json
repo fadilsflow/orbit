@@ -5,16 +5,9 @@
   "type": "module",
   "exports": {
     "./domain": "./src/domain.ts",
-    "./permissions": "./src/permissions.ts",
-    "./ade": "./src/ade.ts",
-    "./tasks": "./src/tasks.ts",
-    "./layout": "./src/layout.ts",
-    "./shortcuts": "./src/shortcuts.ts"
+    "./permissions": "./src/permissions.ts"
   },
   "dependencies": {
     "effect": "catalog:"
-  },
-  "devDependencies": {
-    "@effect/vitest": "catalog:"
   }
 }

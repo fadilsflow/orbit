@@ -3,11 +3,8 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev:server": "vp run --filter @orbit/server dev",
     "dev:api": "vp run --filter @orbit/api dev",
-    "dev:web": "vp run --filter @orbit/web dev",
     "dev:desktop": "vp run --filter @orbit/ade dev",
-    "dev:desktop:legacy": "vp run --filter @orbit/desktop dev",
     "build:macos": "apps/ade/package-macos.sh",
     "build": "vp run -r build",
     "check": "effect-tsgo vp check",

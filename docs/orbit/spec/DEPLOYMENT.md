@@ -1,23 +1,11 @@
 # Deployment
 
-## Desktop (`apps/desktop` + bundled `apps/server` + `apps/web`)
+## Native macOS ADE
 
-- Package for verified target OS/architecture with signed distribution where applicable.
-- Rebuild native `node-pty` addon for Electron's ABI; **`node:sqlite` requires zero native addon rebuild** on modern Node/Electron runtimes (verify target Electron embedded Node version before shipping).
-- Verify Orbit brand icons (`assets/{prod,dev,nightly}`, `apps/desktop/resources/dmg/*`) and clean startup/shutdown before release.
+Run `apps/ade/package-macos.sh` on Apple Silicon. It builds the locked Cargo release without diagnostics, generates the app icon, and verifies the ad-hoc signature on `dist/Orbit.app`. Signing for distribution and notarization are pending.
 
-## Central Control Plane (`apps/api` + `apps/web` SPA)
+## Central Control Plane (planned)
 
-- VPS with **Docker Compose**:
-  - **Caddy** (TLS / HTTPS reverse proxy, serving static `apps/web` SPA and proxying `/api` + `/api/v1/realtime` to `apps/api`)
-  - **`apps/api`** (Node `>= 24`, 100% Effect HTTP/WS server)
-  - **PostgreSQL** on private Docker network (`@effect/sql-pg`)
-  - **Private S3-compatible object storage** (readiness evidence & uploads)
-- Initial sizing: 2–4 vCPU, 4–8 GB RAM, 60–80 GB SSD (subject to load test).
-- Secrets via protected environment variables only; no default production passwords.
-- Explicit forward-only migrations, `/health` and `/health/ready` checks, automated encrypted backups, and tested restore drills.
-- Local coding agents always run on developer machines — never on the VPS.
+Deploy the central API behind Caddy with TLS and same-origin routing for the management SPA. Keep PostgreSQL on a private network and use private S3-compatible object storage for evidence and uploads.
 
-## Release gate
-
-Installable desktop build, green `vp run check` / `vp test run` / `vp run build`, security checks, recovery tests, and measured benchmark evidence.
+Use protected environment variables for secrets and encrypted backups with tested restores. Health and readiness checks cover central services. Coding agents execute on developer machines.
