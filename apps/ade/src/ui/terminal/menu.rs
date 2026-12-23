@@ -2,6 +2,13 @@ use super::*;
 use crate::{agent, domain::Session};
 use rune::{PopupItem, PopupMenu};
 
+fn session_is_agent(session: &Session) -> bool {
+    session.is_agent_session
+        || agent::is_provider(&session.preset)
+        || session.native_provider.is_some()
+        || session.native_id.is_some()
+}
+
 pub(in crate::ui) fn sidebar_session_menu(
     s: &mut State,
     id: &str,
@@ -37,7 +44,10 @@ pub(in crate::ui) fn sidebar_session_menu(
     if !session.archived {
         if session.status == "running" {
             menu = menu.item(PopupItem::new("stop", "Stop terminal…").symbol("stop.circle"));
-        } else if agent::is_provider(provider_name(s, session)) {
+        } else if session.resume_pending && !session_is_agent(session) {
+            menu =
+                menu.item(PopupItem::new("continue", "Continue shell").symbol("arrow.clockwise"));
+        } else if session_is_agent(session) || agent::is_provider(provider_name(s, session)) {
             menu = menu.item(
                 PopupItem::new("resume", "Resume exact conversation…").symbol("arrow.clockwise"),
             );
@@ -104,7 +114,10 @@ pub(super) fn pane_session_menu(
             ("restart", "Restart session"),
             ("archive", "Archive session"),
         ]);
-        if agent::is_provider(&session.preset) || session.native_provider.is_some() {
+        if session.resume_pending && !session_is_agent(&session) {
+            entries.push(("continue", "Continue shell"));
+        }
+        if session_is_agent(&session) || agent::is_provider(provider_name(s, &session)) {
             entries.push(("resume", "Resume exact conversation"));
         }
     }
@@ -167,6 +180,7 @@ fn session_action(s: &mut State, session: Session, action: &str, tx: &mut Tx) {
         "pin" => s.change(move |core| core.store.pin_session(&id, !session.pinned)),
         "unread" => s.change(move |core| core.store.mark_session_unread(&id, !session.unread)),
         "stop" => s.dialog = Some(Dialog::new(Form::Stop(id), &[])),
+        "continue" => s.request(move |core| core.restart(&id, true, false)),
         "restart" => s.dialog = Some(Dialog::new(Form::Restart(id, false), &[""])),
         "resume" => s.dialog = Some(Dialog::new(Form::Restart(id, true), &["", ""])),
         "archive" if session.status == "running" => {

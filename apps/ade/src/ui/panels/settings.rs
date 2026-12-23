@@ -1,7 +1,7 @@
 use super::*;
 use crate::agent;
 use design::{badge, danger_button, divider_h, icons, keycaps, outline_button};
-use rune_kit::{BadgeVariant, ControlSize, KeybindVariant, Progress, SegmentedControl};
+use rune_kit::{BadgeVariant, Checkbox, ControlSize, KeybindVariant, Progress, SegmentedControl};
 
 pub(in crate::ui) fn settings(s: &State, p: &Palette, k: &Kit) -> El {
     let section = if s.settings_section.is_empty() {
@@ -280,9 +280,45 @@ pub(in crate::ui) fn settings(s: &State, p: &Palette, k: &Kit) -> El {
             body = body.child(settings_card(p, rows));
         }
         "Local history" => {
+            let resume = s.data.preferences.resume_sessions_on_launch;
             body = body.child(settings_card(
                 p,
                 vec![
+                    row()
+                        .w_full()
+                        .center_y()
+                        .gap(12.0)
+                        .px(16.0)
+                        .py(12.0)
+                        .child(
+                            col()
+                                .grow(1.0)
+                                .min_w(0.0)
+                                .gap(2.0)
+                                .child(label("Continue sessions after relaunch", 13.0, 620.0, p.ink))
+                                .child(
+                                    label(
+                                        "Resume running agents with their exact native session and reopen shells in their last folder with saved scrollback.",
+                                        11.5,
+                                        440.0,
+                                        p.quiet,
+                                    )
+                                    .wrap(),
+                                ),
+                        )
+                        .child(
+                            Checkbox::new(resume)
+                                .label("Enabled")
+                                .on_toggle(|s: &mut State| {
+                                    s.preferences(|prefs| {
+                                        prefs.resume_sessions_on_launch =
+                                            !prefs.resume_sessions_on_launch
+                                    });
+                                })
+                                .build(k)
+                                .key("setting-continue-sessions"),
+                        ),
+                    divider_h(k),
                     row()
                         .w_full()
                         .center_y()

@@ -613,7 +613,7 @@ fn pane(s: &State, p: &Palette, k: &Kit, id: &str) -> El {
     if let Some(activity) = activity {
         let variant = match activity {
             AgentState::Done => BadgeVariant::Success,
-            AgentState::Attention => BadgeVariant::Warning,
+            AgentState::Attention | AgentState::Paused => BadgeVariant::Warning,
             AgentState::Failed => BadgeVariant::Danger,
             _ => BadgeVariant::Subtle,
         };

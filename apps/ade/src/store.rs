@@ -269,7 +269,9 @@ impl Store {
     pub fn close_exited_layouts(&self, project: &str) -> Result<()> {
         let tx = self.db.unchecked_transaction()?;
         for session in self.sessions()?.into_iter().filter(|session| {
-            session.project_id == project && matches!(session.status.as_str(), "exited" | "error")
+            session.project_id == project
+                && !session.resume_pending
+                && matches!(session.status.as_str(), "exited" | "error")
         }) {
             detach(
                 &tx,
@@ -377,17 +379,53 @@ impl Store {
     ) -> Result<()> {
         changed(self.db.execute(
             "UPDATE terminal_sessions SET status=?2,exit_code=?3,error=?4,updated_at=?5,
-             last_used_at=CASE WHEN ?2='running' THEN ?5 ELSE last_used_at END WHERE id=?1",
+             resume_pending=0,last_used_at=CASE WHEN ?2='running' THEN ?5 ELSE last_used_at END
+             WHERE id=?1",
             params![id, status, exit, error, now()],
         )?)
     }
 
     pub fn finish_interrupted(&self) -> Result<()> {
         self.db.execute(
-            "UPDATE terminal_sessions SET status='exited',error='Orbit runtime stopped',
-            updated_at=?1 WHERE status IN ('idle','running')",
+            "UPDATE terminal_sessions SET status='exited',resume_pending=1,
+             error=NULL,updated_at=?1 WHERE status IN ('idle','running')",
             [now()],
         )?;
+        Ok(())
+    }
+
+    pub fn pending_sessions(&self) -> Result<Vec<Session>> {
+        let mut query = self.db.prepare(&format!(
+            "{SESSION_QUERY} WHERE resume_pending=1 AND archived=0
+             ORDER BY pinned DESC, position ASC, created_at DESC"
+        ))?;
+        Ok(query
+            .query_map([], session_row)?
+            .collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub fn set_last_cwd(&self, id: &str, cwd: Option<&Path>) -> Result<()> {
+        self.db.execute(
+            "UPDATE terminal_sessions SET last_cwd=?2 WHERE id=?1",
+            params![id, cwd.map(path_text).transpose()?],
+        )?;
+        Ok(())
+    }
+
+    pub fn suspend_session(
+        &self,
+        id: &str,
+        snapshot: &Snapshot,
+        last_cwd: Option<&Path>,
+    ) -> Result<()> {
+        let tx = self.db.unchecked_transaction()?;
+        save_snapshot(&tx, id, snapshot)?;
+        tx.execute(
+            "UPDATE terminal_sessions SET status='exited',exit_code=NULL,error=NULL,
+             resume_pending=1,last_cwd=COALESCE(?2,last_cwd),updated_at=?3 WHERE id=?1",
+            params![id, last_cwd.map(path_text).transpose()?, now()],
+        )?;
+        tx.commit()?;
         Ok(())
     }
 
@@ -419,7 +457,7 @@ impl Store {
         );
         let tx = self.db.unchecked_transaction()?;
         tx.execute(
-            "UPDATE terminal_sessions SET archived=?2 WHERE id=?1",
+            "UPDATE terminal_sessions SET archived=?2,resume_pending=CASE WHEN ?2 THEN 0 ELSE resume_pending END WHERE id=?1",
             params![id, archived],
         )?;
         if archived {
@@ -513,27 +551,13 @@ impl Store {
     }
 
     pub fn save_snapshot(&self, id: &str, value: &Snapshot) -> Result<()> {
-        self.db.execute(
-            "INSERT INTO terminal_snapshots VALUES (?1,?2,?3,?4,?5,?6)
-            ON CONFLICT(session_id) DO UPDATE SET sequence=excluded.sequence,data=excluded.data,
-            truncated=excluded.truncated,cols=excluded.cols,rows=excluded.rows
-            WHERE terminal_snapshots.sequence <= excluded.sequence",
-            params![
-                id,
-                value.sequence,
-                value.data,
-                value.truncated,
-                value.cols,
-                value.rows
-            ],
-        )?;
-        Ok(())
+        save_snapshot(&self.db, id, value)
     }
 
     pub fn clear_exited_snapshots(&self) -> Result<()> {
         self.db.execute(
             "DELETE FROM terminal_snapshots WHERE session_id IN
-            (SELECT id FROM terminal_sessions WHERE status IN ('exited','error'))",
+            (SELECT id FROM terminal_sessions WHERE status IN ('exited','error') AND resume_pending=0)",
             [],
         )?;
         Ok(())
@@ -633,7 +657,7 @@ const SESSION_QUERY: &str = "SELECT id,project_id,title,preset,command,cwd,workt
     linked_task_id,native_session_id,archived,pinned,notes,next_action,error,coalesce(last_used_at,updated_at),
     (SELECT provider FROM native_terminal_providers WHERE session_id=terminal_sessions.id),
     exit_code, EXISTS(SELECT 1 FROM native_unread_sessions WHERE session_id=terminal_sessions.id),
-    is_agent_session
+    is_agent_session,last_cwd,resume_pending
     FROM terminal_sessions";
 
 fn session_row(row: &Row<'_>) -> rusqlite::Result<Session> {
@@ -658,6 +682,8 @@ fn session_row(row: &Row<'_>) -> rusqlite::Result<Session> {
         exit_code: row.get(17)?,
         unread: row.get(18)?,
         is_agent_session: row.get(19)?,
+        last_cwd: row.get::<_, Option<String>>(20)?.map(PathBuf::from),
+        resume_pending: row.get(21)?,
     })
 }
 
@@ -669,6 +695,24 @@ fn decode<T: serde::de::DeserializeOwned>(column: usize, value: &str) -> rusqlit
             Box::new(error),
         )
     })
+}
+
+fn save_snapshot(db: &Connection, id: &str, value: &Snapshot) -> Result<()> {
+    db.execute(
+        "INSERT INTO terminal_snapshots VALUES (?1,?2,?3,?4,?5,?6)
+        ON CONFLICT(session_id) DO UPDATE SET sequence=excluded.sequence,data=excluded.data,
+        truncated=excluded.truncated,cols=excluded.cols,rows=excluded.rows
+        WHERE terminal_snapshots.sequence <= excluded.sequence",
+        params![
+            id,
+            value.sequence,
+            value.data,
+            value.truncated,
+            value.cols,
+            value.rows
+        ],
+    )?;
+    Ok(())
 }
 
 fn load_layout(db: &Connection, project: &str, scope: &str) -> rusqlite::Result<Layout> {

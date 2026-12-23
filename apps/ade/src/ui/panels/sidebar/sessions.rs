@@ -41,7 +41,7 @@ pub(super) fn sessions_list(s: &State, p: &Palette, k: &Kit) -> El {
                 return session.archived;
             }
             !session.archived
-                && session.status == "running"
+                && (session.status == "running" || session.resume_pending)
                 && s.data
                     .projects
                     .iter()
@@ -219,12 +219,13 @@ pub(in crate::ui::panels) fn session_row(
             else {
                 return;
             };
-            if session.status == "exited"
-                && matches!(
-                    session.agent_state(s.agents.get(&id)),
-                    Some(AgentState::Done | AgentState::Stopped)
-                )
-                && session.native_id.is_some()
+            if session.resume_pending
+                || (session.status == "exited"
+                    && matches!(
+                        session.agent_state(s.agents.get(&id)),
+                        Some(AgentState::Done | AgentState::Stopped)
+                    )
+                    && session.native_id.is_some())
             {
                 s.request(move |core| core.restart(&id, true, false));
             } else {
@@ -242,6 +243,10 @@ pub(in crate::ui::panels) fn session_row(
         _ if session.archived => Some(RowStatus::Other(design::mark(&icons::ARCHIVE, p.faint))),
         Some(AgentState::Working) => Some(RowStatus::Busy),
         Some(AgentState::Attention) => Some(RowStatus::Attention),
+        Some(AgentState::Paused) => Some(RowStatus::Other(design::mark(
+            &icons::OUTLINE_ROTATE_CLOCKWISE,
+            p.amber,
+        ))),
         Some(AgentState::Done) => Some(RowStatus::Other(design::mark(&icons::CHECK, p.green))),
         Some(AgentState::Stopped) => Some(RowStatus::Other(design::mark(&icons::STOP, p.quiet))),
         Some(AgentState::Failed) => {

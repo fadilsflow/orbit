@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet};
 
 use super::*;
 
-const VERSIONS: [Option<&str>; 11] = [
+const VERSIONS: [Option<&str>; 12] = [
     Some(include_str!("../../migrations/01.sql")),
     Some(include_str!("../../migrations/02.sql")),
     None,
@@ -14,6 +14,7 @@ const VERSIONS: [Option<&str>; 11] = [
     None,
     Some(include_str!("../../migrations/10.sql")),
     None,
+    Some(include_str!("../../migrations/12.sql")),
 ];
 
 pub(super) fn run(db: &mut Connection) -> Result<()> {

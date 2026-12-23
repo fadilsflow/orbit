@@ -466,6 +466,10 @@ fn service(root: PathBuf, handle: AppHandle<State>) -> Result<Sender<Request>> {
                 }
             };
             let startup = core.startup();
+            let scope = startup
+                .as_ref()
+                .ok()
+                .and_then(|update| update.workspace.as_ref().map(|(scope, _)| scope.clone()));
             handle.update(move |state, tx| match startup {
                 Ok(update) => {
                     tx.instant();
@@ -473,6 +477,13 @@ fn service(root: PathBuf, handle: AppHandle<State>) -> Result<Sender<Request>> {
                 }
                 Err(error) => state.error(error),
             });
+            if let Some(scope) = scope {
+                match core.continue_pending(&scope) {
+                    Ok(update) if is_empty(&update) => {}
+                    Ok(update) => handle.update(move |state, tx| state.apply(update, false, tx)),
+                    Err(error) => handle.update(move |state, _| state.error(error)),
+                }
+            }
             let mut last_tick = Instant::now();
             loop {
                 let wait = if core.terminals.live.is_empty() {
@@ -659,7 +670,13 @@ fn view(state: &State, cx: &mut Cx<State>) -> El {
         .fill(palette.canvas)
         .clip_fade(0.0, 0.0, 0.0, 0.0)
         .child(chrome::main_header(
-            state, &palette, &kit, inset, sidebar, compact,
+            state,
+            &palette,
+            &kit,
+            inset,
+            sidebar,
+            compact,
+            cx.is_full_screen(),
         ));
     if let Some(notice) = &state.notice {
         let lower = notice.to_ascii_lowercase();

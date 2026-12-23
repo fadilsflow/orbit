@@ -1,6 +1,7 @@
 use std::{
     fs,
     io::Write,
+    os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
     process::Command,
     thread,
@@ -130,7 +131,7 @@ fn upgrades_legacy_layouts_without_losing_session_data() -> Result<()> {
             .db
             .query_row("SELECT count(*) FROM schema_migrations", [], |r| r
                 .get::<_, i64>(0))?,
-        11
+        12
     );
     store.shutdown()
 }
@@ -173,7 +174,7 @@ fn store_rejects_future_schema_and_concurrent_owner() -> Result<()> {
     assert!(Store::open(root.path()).is_err());
     store
         .db
-        .execute("INSERT INTO schema_migrations VALUES (12,'test')", [])?;
+        .execute("INSERT INTO schema_migrations VALUES (13,'test')", [])?;
     store.shutdown()?;
     assert!(
         Store::open(root.path())
@@ -188,7 +189,7 @@ fn store_rejects_future_schema_and_concurrent_owner() -> Result<()> {
 #[test]
 fn preserves_tasks_sessions_and_atomic_workflow_updates() -> Result<()> {
     let root = root()?;
-    let repo = root.path().join("project");
+    let repo = root.path().canonicalize()?.join("project");
     fs::create_dir(&repo)?;
     let store = Store::open(root.path())?;
     let project = store.add_project(&repo)?;
@@ -563,6 +564,363 @@ fn native_provider_flags_and_resume_validation() -> Result<()> {
         .is_err()
     );
     Ok(())
+}
+
+fn executable_script(path: &Path, body: &str) -> Result<()> {
+    fs::write(path, body)?;
+    fs::set_permissions(path, fs::Permissions::from_mode(0o700))?;
+    Ok(())
+}
+
+fn wait_for_screen_count(core: &mut Workspace, id: &str, needle: &str, count: usize) -> Result<()> {
+    let until = Instant::now() + Duration::from_secs(6);
+    while Instant::now() < until {
+        core.tick()?;
+        if core
+            .terminals
+            .live
+            .get(id)
+            .is_some_and(|terminal| terminal.screen.contents().matches(needle).count() >= count)
+        {
+            return Ok(());
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
+    anyhow::bail!("Terminal {id} did not show {count} copies of {needle:?}")
+}
+
+fn wait_for_text(path: &Path, needle: &str) -> Result<String> {
+    let until = Instant::now() + Duration::from_secs(4);
+    while Instant::now() < until {
+        if let Ok(text) = fs::read_to_string(path)
+            && text.contains(needle)
+        {
+            return Ok(text);
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
+    anyhow::bail!("{} did not contain {needle:?}", path.display())
+}
+
+#[test]
+fn shell_continues_after_clean_shutdown_with_history_scrollback_and_cwd() -> Result<()> {
+    let root = root()?;
+    let repo = root.path().join("project");
+    let nested = repo.join("nested");
+    fs::create_dir_all(&nested)?;
+    let home = root.path().join("home");
+    fs::create_dir_all(&home)?;
+    let history = home.join(".zsh_history");
+    let wrapper = root.path().join("shell-wrapper");
+    executable_script(
+        &wrapper,
+        &format!(
+            "#!/bin/sh\nHOME='{}' HISTFILE='{}' HISTSIZE=100 SAVEHIST=100 exec /bin/zsh -i\n",
+            home.display(),
+            history.display()
+        ),
+    )?;
+    let mut preferences = Preferences::default();
+    preferences.presets.get_mut("shell").unwrap().executable = wrapper.display().to_string();
+    let mut core = Workspace::open(root.path())?;
+    let project = core.store.add_project(&repo)?;
+    core.store.save_preferences(&preferences)?;
+    let scope = Scope {
+        project,
+        worktree: None,
+    };
+    core.select(scope.clone())?;
+    let id = core
+        .start(
+            scope.clone(),
+            Launch {
+                preset: "shell".into(),
+                ..Launch::default()
+            },
+        )?
+        .focus
+        .context("Shell did not open")?;
+    core.input(&id, b"cd nested && echo ORBIT_SHELL_READY\n".to_vec())?;
+    wait_for_screen_count(&mut core, &id, "ORBIT_SHELL_READY", 2)?;
+    core.shutdown()?;
+
+    let canonical_nested = nested.canonicalize()?;
+    let history_text = fs::read_to_string(&history).context("Shell history was not flushed")?;
+    assert!(
+        history_text.contains("cd nested && echo ORBIT_SHELL_READY"),
+        "{history_text}"
+    );
+    let mut core = Workspace::open(root.path())?;
+    let session = core.store.session(&id)?;
+    assert_eq!(session.status, "exited");
+    assert!(session.resume_pending);
+    assert_eq!(
+        session.last_cwd.as_deref(),
+        Some(canonical_nested.as_path())
+    );
+    let snapshot = core
+        .store
+        .snapshot(&id)?
+        .context("Shell snapshot missing")?;
+    assert!(
+        Screen::new(Some(snapshot), 500, geometry(32, 110))
+            .contents()
+            .contains("ORBIT_SHELL_READY")
+    );
+
+    let startup = core.startup()?;
+    assert!(startup.frames.iter().any(|(frame_id, _)| frame_id == &id));
+    let update = core.continue_pending(&scope)?;
+    assert!(update.frames.iter().any(|(frame_id, _)| frame_id == &id));
+    let session = core.store.session(&id)?;
+    assert_eq!(session.status, "running");
+    assert!(!session.resume_pending);
+    assert!(core.terminals.live.contains_key(&id));
+    core.input(&id, b"pwd; echo ORBIT_SHELL_CONTINUED\n".to_vec())?;
+    wait_for_screen_count(&mut core, &id, "ORBIT_SHELL_CONTINUED", 2)?;
+    let contents = core.terminals.live[&id].screen.contents();
+    assert!(
+        contents.contains(&canonical_nested.display().to_string()),
+        "{contents}"
+    );
+    assert!(contents.contains("ORBIT_SHELL_READY"), "{contents}");
+    core.shutdown()
+}
+
+#[test]
+fn pending_agents_resume_exactly_without_changing_layout() -> Result<()> {
+    let root = root()?;
+    let repo = root.path().join("project");
+    fs::create_dir(&repo)?;
+    let log = root.path().join("claude-args.log");
+    let wrapper = root.path().join("claude-wrapper");
+    executable_script(
+        &wrapper,
+        &format!(
+            "#!/bin/sh\nprintf '%s\\n' \"$@\" >> '{}'\ntrap 'exit 0' TERM HUP INT\nwhile :; do sleep 1; done\n",
+            log.display()
+        ),
+    )?;
+    let mut preferences = Preferences::default();
+    preferences.presets.get_mut("claude").unwrap().executable = wrapper.display().to_string();
+    let mut core = Workspace::open(root.path())?;
+    let project = core.store.add_project(&repo)?;
+    core.store.save_preferences(&preferences)?;
+    let scope = Scope {
+        project,
+        worktree: None,
+    };
+    core.select(scope.clone())?;
+    let id = core
+        .start(
+            scope.clone(),
+            Launch {
+                preset: "claude".into(),
+                ..Launch::default()
+            },
+        )?
+        .focus
+        .context("Claude did not open")?;
+    let native = core
+        .store
+        .session(&id)?
+        .native_id
+        .context("Claude did not record a native ID")?;
+    let initial_log = wait_for_text(&log, &native)?;
+    assert!(
+        initial_log.lines().any(|line| line == "--session-id"),
+        "{initial_log}"
+    );
+    let layout_before = serde_json::to_value(core.store.layout(&scope.project, None)?)?;
+    core.shutdown()?;
+
+    let mut core = Workspace::open(root.path())?;
+    let session = core.store.session(&id)?;
+    assert_eq!(session.status, "exited");
+    assert!(session.resume_pending);
+    assert_eq!(session.native_id.as_deref(), Some(native.as_str()));
+    let startup = core.startup()?;
+    assert_eq!(
+        startup.workspace.as_ref().map(|(opened, _)| opened),
+        Some(&scope)
+    );
+    let update = core.continue_pending(&scope)?;
+    assert!(update.frames.iter().any(|(frame_id, _)| frame_id == &id));
+    let log_text = wait_for_text(&log, "--resume")?;
+    assert!(
+        log_text.lines().any(|line| line == "--resume"),
+        "{log_text}"
+    );
+    assert!(
+        log_text
+            .lines()
+            .filter(|line| *line == native.as_str())
+            .count()
+            >= 2,
+        "{log_text}"
+    );
+    assert!(!log_text.contains("--continue"), "{log_text}");
+    let session = core.store.session(&id)?;
+    assert_eq!(session.status, "running");
+    assert!(!session.resume_pending);
+    assert_eq!(session.native_id.as_deref(), Some(native.as_str()));
+    assert_eq!(
+        serde_json::to_value(core.store.layout(&scope.project, None)?)?,
+        layout_before
+    );
+    core.shutdown()
+}
+
+#[test]
+fn agent_without_native_id_fails_visibly_and_keeps_snapshot() -> Result<()> {
+    let root = root()?;
+    let repo = root.path().join("project");
+    fs::create_dir(&repo)?;
+    let log = root.path().join("claude-args.log");
+    let wrapper = root.path().join("claude-wrapper");
+    executable_script(
+        &wrapper,
+        &format!(
+            "#!/bin/sh\nprintf '%s\\n' \"$@\" >> '{}'\ntrap 'exit 0' TERM HUP INT\nwhile :; do sleep 1; done\n",
+            log.display()
+        ),
+    )?;
+    let mut preferences = Preferences::default();
+    preferences.presets.get_mut("claude").unwrap().executable = wrapper.display().to_string();
+    let mut core = Workspace::open(root.path())?;
+    let project = core.store.add_project(&repo)?;
+    core.store.save_preferences(&preferences)?;
+    let scope = Scope {
+        project,
+        worktree: None,
+    };
+    core.select(scope.clone())?;
+    let id = core
+        .start(
+            scope.clone(),
+            Launch {
+                preset: "claude".into(),
+                ..Launch::default()
+            },
+        )?
+        .focus
+        .context("Claude did not open")?;
+    let session = core.store.session(&id)?;
+    let native = session.native_id.clone().context("missing assigned ID")?;
+    wait_for_text(&log, &native)?;
+    core.store.session_notes(&id, &session.title, "", "", "")?;
+    assert_eq!(core.store.session(&id)?.native_id, None);
+    core.shutdown()?;
+    let invocations = fs::read_to_string(&log)?
+        .lines()
+        .filter(|line| *line == &native)
+        .count();
+
+    let mut core = Workspace::open(root.path())?;
+    assert!(core.store.session(&id)?.resume_pending);
+    let update = core.continue_pending(&scope)?;
+    let session = core.store.session(&id)?;
+    assert_eq!(session.status, "error");
+    assert!(!session.resume_pending);
+    assert!(
+        session
+            .error
+            .as_deref()
+            .is_some_and(|error| error.contains("native session ID")),
+        "{:?}",
+        session.error
+    );
+    assert!(
+        update
+            .message
+            .as_deref()
+            .is_some_and(|message| message.contains("Could not continue")),
+        "{:?}",
+        update.message
+    );
+    assert!(!core.terminals.live.contains_key(&id));
+    assert!(core.store.snapshot(&id)?.is_some());
+    assert!(
+        core.store
+            .layout(&scope.project, None)?
+            .all_tabs()
+            .iter()
+            .any(|tab| tab.root.ids().any(|session| session == id))
+    );
+    let after = fs::read_to_string(&log)?
+        .lines()
+        .filter(|line| *line == &native)
+        .count();
+    assert_eq!(after, invocations, "A fresh conversation was launched");
+    core.shutdown()
+}
+
+#[test]
+fn crash_recovery_marks_running_sessions_pending_and_restores_concurrent_panes() -> Result<()> {
+    let root = root()?;
+    let repo = root.path().canonicalize()?.join("project");
+    fs::create_dir(&repo)?;
+    let store = Store::open(root.path())?;
+    let project = store.add_project(&repo)?;
+    let mut preferences = Preferences::default();
+    preferences.presets.get_mut("custom").unwrap().executable = "/bin/sh".into();
+    store.save_preferences(&preferences)?;
+    let mut layout = Layout::default();
+    let mut ids = Vec::new();
+    for index in 0..2 {
+        let id = format!("crashed-{index}");
+        let session = crate::domain::Session {
+            id: id.clone(),
+            project_id: project.clone(),
+            title: format!("Custom {index}"),
+            preset: "custom".into(),
+            command: Some("printf 'CRASH_RECOVERED\\n'; sleep 30".into()),
+            cwd: repo.clone(),
+            worktree: None,
+            status: "running".into(),
+            exit_code: None,
+            task_id: None,
+            native_id: None,
+            native_provider: None,
+            is_agent_session: false,
+            archived: false,
+            pinned: false,
+            unread: false,
+            notes: String::new(),
+            next_action: String::new(),
+            error: None,
+            last_used: String::new(),
+            last_cwd: None,
+            resume_pending: false,
+        };
+        store.insert_session(&session, None, None)?;
+        layout.add(&id, None);
+        ids.push(id);
+    }
+    store.save_layout(&project, None, &layout)?;
+    store.shutdown()?;
+
+    let mut core = Workspace::open(root.path())?;
+    for id in &ids {
+        let session = core.store.session(id)?;
+        assert_eq!(session.status, "exited");
+        assert!(session.resume_pending);
+        assert_eq!(session.error, None);
+    }
+    let scope = Scope {
+        project,
+        worktree: None,
+    };
+    let update = core.continue_pending(&scope)?;
+    for id in &ids {
+        let session = core.store.session(id)?;
+        assert_eq!(session.status, "running");
+        assert!(!session.resume_pending);
+        assert!(core.terminals.live.contains_key(id));
+        assert!(update.frames.iter().any(|(frame_id, _)| frame_id == id));
+    }
+    assert_eq!(core.terminals.live.len(), 2);
+    core.shutdown()
 }
 
 #[test]

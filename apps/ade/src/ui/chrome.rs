@@ -11,49 +11,61 @@ pub(super) fn main_header(
     inset: rune::ChromeInsets,
     sidebar_visible: bool,
     compact: bool,
+    full_screen: bool,
 ) -> El {
     let mut header = row()
         .key("main-header")
         .w_full()
         .h(design::CHROME_HEIGHT)
         .center_y()
-        .gap(4.0)
+        .gap(6.0)
         .pr(inset.trailing.max(8.0))
-        .pl(if sidebar_visible {
-            6.0
+        .pl(if sidebar_visible || full_screen {
+            8.0
         } else {
-            inset.leading.max(10.0)
+            // The native traffic-light inset is already reserved by the titlebar.
+            // Use a separate clearance block so the first app control never sits
+            // flush against the left-side window controls.
+            6.0
         })
         .fill(p.surface)
         .border_sides([0.0, 0.0, 1.0, 0.0], p.rule)
         .window_drag();
 
-    // When the sidebar is collapsed, keep restore toggle + back/forward accessible in the header.
+    // When the sidebar is collapsed, keep restore and navigation controls separated
+    // from the native macOS window controls and from the tab strip.
     if !sidebar_visible {
-        header = header
-            .child(
-                icon_control(&icons::SIDEBAR, "Show sidebar (⌘B)")
-                    .disabled(s.view == View::Settings)
-                    .on_press(|s: &mut State| {
-                        s.preferences(|prefs| prefs.sidebar_collapsed = false)
-                    })
-                    .build(k)
-                    .key("sidebar-toggle-collapsed"),
-            )
-            .child(
-                icon_control(&icons::CHEVRON_LEFT, "Workspace back")
-                    .disabled(s.workspace_index == 0)
-                    .on_press(|s: &mut State| s.navigate(-1))
-                    .build(k)
-                    .key("header-workspace-back"),
-            )
-            .child(
-                icon_control(&icons::CHEVRON_RIGHT, "Workspace forward")
-                    .disabled(s.workspace_index.saturating_add(1) >= s.workspace_history.len())
-                    .on_press(|s: &mut State| s.navigate(1))
-                    .build(k)
-                    .key("header-workspace-forward"),
-            );
+        if !full_screen {
+            let traffic_light_clearance = inset.leading.max(78.0) + 14.0;
+            header = header.child(el().w(traffic_light_clearance).h_full().a11y_hidden());
+        }
+        header = header.child(
+            icon_control(&icons::SIDEBAR, "Show sidebar (⌘B)")
+                .disabled(s.view == View::Settings)
+                .on_press(|s: &mut State| s.preferences(|prefs| prefs.sidebar_collapsed = false))
+                .build(k)
+                .key("sidebar-toggle-collapsed"),
+        );
+
+        if !compact {
+            header = header
+                .child(el().w(2.0).h_full().a11y_hidden())
+                .child(
+                    icon_control(&icons::CHEVRON_LEFT, "Workspace back")
+                        .disabled(s.workspace_index == 0)
+                        .on_press(|s: &mut State| s.navigate(-1))
+                        .build(k)
+                        .key("header-workspace-back"),
+                )
+                .child(
+                    icon_control(&icons::CHEVRON_RIGHT, "Workspace forward")
+                        .disabled(s.workspace_index.saturating_add(1) >= s.workspace_history.len())
+                        .on_press(|s: &mut State| s.navigate(1))
+                        .build(k)
+                        .key("header-workspace-forward"),
+                )
+                .child(el().w(4.0).h_full().a11y_hidden());
+        }
     }
 
     if s.view == View::Terminal {

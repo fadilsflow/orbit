@@ -35,7 +35,7 @@ pub(in crate::ui) fn sidebar(
         .pr(6.0)
         .fill(p.surface)
         .window_drag()
-        .child(label("Orbit", 13.0, 650.0, p.ink_bright).shrink())
+        .child(el().grow(1.0))
         .child(
             icon_control(&icons::SIDEBAR_ACTIVE, "Hide sidebar (⌘B)")
                 .disabled(s.view == View::Settings)

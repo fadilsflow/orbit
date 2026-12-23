@@ -411,8 +411,15 @@ impl Terminal {
         if screen.parser.screen().size() != (nonzero(size.rows), nonzero(size.cols)) {
             screen.resize(size);
         }
-        // A fresh process always starts in the normal screen with its own input modes.
-        screen.feed(b"\x1b[?1049l\x1b[?1l\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?2004l\x1b[?25h\x1b[0m\r\n");
+        // A fresh process always starts in the normal screen with its own input
+        // modes. Leaving the alternate screen restores the saved primary cursor,
+        // so only do that when the restored snapshot actually used it.
+        if screen.parser.screen().alternate_screen() {
+            screen.feed(b"\x1b[?1049l");
+        }
+        screen.feed(
+            b"\x1b[?1l\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?2004l\x1b[?25h\x1b[0m\r\n",
+        );
         Ok(Self {
             master: pair.master,
             input,
@@ -515,6 +522,15 @@ impl Terminal {
         Ok(())
     }
 
+    /// Terminates the process group when Orbit closes. Shells receive SIGHUP so
+    /// their native history is flushed; agent CLIs receive SIGTERM first.
+    pub fn suspend(&mut self, shell: bool) -> Result<()> {
+        if self.kill_after.is_none() {
+            self.signal(if shell { libc::SIGHUP } else { libc::SIGTERM })?;
+        }
+        Ok(())
+    }
+
     fn signal(&mut self, signal: libc::c_int) -> Result<()> {
         let mut failure = None;
         for group in &self.groups {
@@ -522,8 +538,14 @@ impl Terminal {
                 failure = Some(error);
             }
         }
-        if signal == libc::SIGTERM {
-            self.kill_after = Some(Instant::now() + Duration::from_millis(220));
+        match signal {
+            libc::SIGTERM => {
+                self.kill_after = Some(Instant::now() + Duration::from_millis(220));
+            }
+            libc::SIGHUP => {
+                self.kill_after = Some(Instant::now() + Duration::from_millis(400));
+            }
+            _ => {}
         }
         if let Some(error) = failure {
             return Err(error.into());

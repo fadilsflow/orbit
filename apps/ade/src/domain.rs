@@ -38,6 +38,8 @@ pub struct Session {
     pub next_action: String,
     pub error: Option<String>,
     pub last_used: String,
+    pub last_cwd: Option<PathBuf>,
+    pub resume_pending: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -46,6 +48,7 @@ pub enum AgentState {
     Working,
     Attention,
     Done,
+    Paused,
     Stopped,
     Failed,
 }
@@ -57,6 +60,7 @@ impl AgentState {
             Self::Working => "Working",
             Self::Attention => "Needs attention",
             Self::Done => "Done",
+            Self::Paused => "Paused",
             Self::Stopped => "Stopped",
             Self::Failed => "Failed",
         }
@@ -65,6 +69,9 @@ impl AgentState {
 
 impl Session {
     pub fn agent_state(&self, foreground: Option<&(String, Option<String>)>) -> Option<AgentState> {
+        if self.resume_pending && self.status != "running" {
+            return Some(AgentState::Paused);
+        }
         let preset = crate::agent::is_provider(&self.preset);
         if !preset
             && !self.is_agent_session
@@ -209,6 +216,7 @@ pub struct Preferences {
     pub git_open: bool,
     pub active_project_id: Option<String>,
     pub active_worktree_path: Option<PathBuf>,
+    pub resume_sessions_on_launch: bool,
     pub presets: BTreeMap<String, LaunchConfig>,
     pub shortcuts: BTreeMap<String, String>,
     #[serde(flatten)]
@@ -232,6 +240,7 @@ impl Default for Preferences {
             git_open: false,
             active_project_id: None,
             active_worktree_path: None,
+            resume_sessions_on_launch: true,
             presets: PRESETS
                 .into_iter()
                 .map(|(id, _)| (id.into(), LaunchConfig::default()))

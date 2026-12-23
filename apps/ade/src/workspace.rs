@@ -235,9 +235,11 @@ impl Workspace {
         let mut settings = self.store.preferences()?;
         settings.active_project_id = Some(scope.project.clone());
         settings.active_worktree_path = scope.worktree.clone();
-        let mut update = self.load_scope(scope)?;
+        let mut update = self.load_scope(scope.clone())?;
         self.store.save_preferences(&settings)?;
         update.data = Some(self.data()?);
+        let resumed = self.continue_pending(&scope)?;
+        merge_update(&mut update, resumed);
         Ok(update)
     }
 
@@ -409,6 +411,8 @@ impl Workspace {
             next_action: String::new(),
             error: None,
             last_used: now(),
+            last_cwd: None,
+            resume_pending: false,
         };
         let branch = git::branch(&checkout)?;
         let (events, warning) =
@@ -501,25 +505,117 @@ impl Workspace {
     }
 
     pub fn restart(&mut self, id: &str, resume: bool, concurrent: bool) -> Result<Update> {
-        let session = self.store.session(id)?;
-        if self.terminals.live.contains_key(id) {
-            if resume && let Some(terminal) = self.terminals.live.get_mut(id) {
-                terminal.resume_agent(
-                    session
-                        .native_provider
-                        .as_deref()
-                        .unwrap_or(&session.preset),
-                );
+        self.continue_session(id, resume, concurrent, true)
+    }
+
+    /// Continues sessions that were live when Orbit last closed and belong to
+    /// panes in this scope's persisted layout. Does not change tab focus or
+    /// mark sessions unread.
+    pub fn continue_pending(&mut self, scope: &Scope) -> Result<Update> {
+        if !self.store.preferences()?.resume_sessions_on_launch {
+            return Ok(Update::default());
+        }
+        let layout = self
+            .store
+            .layout(&scope.project, scope.worktree.as_deref())?;
+        let pending: HashMap<_, _> = self
+            .store
+            .pending_sessions()?
+            .into_iter()
+            .filter(|session| {
+                session.project_id == scope.project && session.worktree == scope.worktree
+            })
+            .map(|session| (session.id.clone(), session))
+            .collect();
+        let mut update = Update::default();
+        let mut errors = Vec::new();
+        let mut seen = HashSet::new();
+        for id in layout
+            .all_tabs()
+            .into_iter()
+            .flat_map(|tab| tab.root.ids().map(str::to_owned).collect::<Vec<_>>())
+        {
+            if !seen.insert(id.clone()) || self.terminals.live.contains_key(&id) {
+                continue;
             }
-            return self.show_session(id);
+            let Some(session) = pending.get(&id) else {
+                continue;
+            };
+            match self.continue_session(&id, true, true, false) {
+                Ok(part) => merge_update(&mut update, part),
+                Err(error) => {
+                    errors.push(format!("Could not continue {}: {error:#}", session.title))
+                }
+            }
+        }
+        if !errors.is_empty() {
+            let joined = errors.join(" · ");
+            update.message = Some(match update.message.take() {
+                Some(message) => format!("{message} · {joined}"),
+                None => joined,
+            });
+        }
+        if update.data.is_none() && (!update.frames.is_empty() || update.message.is_some()) {
+            update.data = Some(self.data()?);
+        }
+        Ok(update)
+    }
+
+    fn continue_session(
+        &mut self,
+        id: &str,
+        resume: bool,
+        concurrent: bool,
+        focus: bool,
+    ) -> Result<Update> {
+        let session = self.store.session(id)?;
+        let agent_session = session_is_agent(&session);
+        if let Some(terminal) = self.terminals.live.get_mut(id) {
+            if resume && agent_session {
+                let provider = session
+                    .native_provider
+                    .as_deref()
+                    .unwrap_or(&session.preset);
+                if agent::is_provider(provider) {
+                    terminal.resume_agent(provider);
+                }
+            }
+            if focus {
+                return self.show_session(id);
+            }
+            let frame = self
+                .terminals
+                .live
+                .get_mut(id)
+                .map(|terminal| terminal.screen.frame());
+            return Ok(Update {
+                data: Some(self.data()?),
+                frames: frame.into_iter().map(|frame| (id.into(), frame)).collect(),
+                ..Update::default()
+            });
         }
         ensure!(!session.archived, "Restore the archived session first");
         let project = self.store.project(&session.project_id)?;
         ensure!(!project.archived, "Restore the archived project first");
-        let checkout = git::checkout(&project, session.worktree.as_deref())?;
-        let cwd = git::scoped_folder(&checkout, &session.cwd)?;
-        let settings = self.store.preferences()?;
-        let preset = if resume {
+        let checkout = match git::checkout(&project, session.worktree.as_deref()) {
+            Ok(checkout) => checkout,
+            Err(error) => return self.continue_failed(&session, error, focus),
+        };
+        let shell_continue = resume && !agent_session;
+        let requested_cwd = if shell_continue {
+            session
+                .last_cwd
+                .as_deref()
+                .and_then(|cwd| git::scoped_folder(&checkout, cwd).ok())
+                .unwrap_or_else(|| session.cwd.clone())
+        } else {
+            session.cwd.clone()
+        };
+        let cwd = match git::scoped_folder(&checkout, &requested_cwd) {
+            Ok(cwd) => cwd,
+            Err(error) => return self.continue_failed(&session, error, focus),
+        };
+        let preset = if resume && agent_session {
             session
                 .native_provider
                 .as_deref()
@@ -527,57 +623,111 @@ impl Workspace {
         } else {
             session.preset.as_str()
         };
-        let mut assigned = None;
-        let mode = if resume {
-            self.concurrency(&cwd, Some(id), concurrent)?;
-            agent::Mode::Resume(
-                session
-                    .native_id
-                    .as_deref()
-                    .context("Enter the provider's native session ID before resuming")?,
-            )
+        let agent_launch = if resume {
+            agent_session
         } else {
-            if agent::is_provider(preset) {
-                self.concurrency(&cwd, Some(id), concurrent)?;
-            }
-            assigned = (preset == "claude").then(|| Uuid::new_v4().to_string());
-            agent::Mode::Fresh {
-                assigned: assigned.as_deref(),
-                prompt: None,
-            }
+            agent::is_provider(preset)
         };
-        let mut command = agent::launch(&settings, preset, &cwd, session.command.as_deref(), mode)?;
-        let snapshot = self.store.snapshot(id)?;
-        let size = terminal::geometry(
-            snapshot.as_ref().and_then(|snap| snap.rows).unwrap_or(32),
-            snapshot.as_ref().and_then(|snap| snap.cols).unwrap_or(110),
-        );
-        let (events, warning) =
-            agent::hooks::Events::prepare(&self.store.root, &mut command, preset)?;
-        let baseline = self.opencode_baseline(&settings, &session, resume);
-        let terminal = Terminal::spawn(
-            command,
-            snapshot,
-            settings.scrollback,
-            size,
-            agent::is_provider(preset).then_some(preset),
-        )?;
-        let tx = self.store.db.unchecked_transaction()?;
-        self.store.session_status(id, "running", None, None)?;
-        if !resume && agent::is_provider(preset) {
-            tx.execute("UPDATE terminal_sessions SET native_session_id=?2,resume_id=?2,native_session_source=?3 WHERE id=?1",
-                rusqlite::params![id,assigned,assigned.as_ref().map(|_| "assigned")])?;
+        if agent_launch {
+            self.concurrency(&cwd, Some(id), concurrent)?;
         }
-        tx.commit()?;
+        let result = (|| -> Result<_> {
+            let settings = self.store.preferences()?;
+            let mut assigned = None;
+            let mode = if resume && agent_session {
+                agent::Mode::Resume(
+                    session
+                        .native_id
+                        .as_deref()
+                        .context("Enter the provider's native session ID before resuming")?,
+                )
+            } else {
+                if !resume && agent::is_provider(preset) {
+                    assigned = (preset == "claude").then(|| Uuid::new_v4().to_string());
+                }
+                agent::Mode::Fresh {
+                    assigned: assigned.as_deref(),
+                    prompt: None,
+                }
+            };
+            let mut command =
+                agent::launch(&settings, preset, &cwd, session.command.as_deref(), mode)?;
+            let snapshot = self.store.snapshot(id)?;
+            let size = terminal::geometry(
+                snapshot.as_ref().and_then(|snap| snap.rows).unwrap_or(32),
+                snapshot.as_ref().and_then(|snap| snap.cols).unwrap_or(110),
+            );
+            let (events, warning) =
+                agent::hooks::Events::prepare(&self.store.root, &mut command, preset)?;
+            let baseline = self.opencode_baseline(&settings, &session, resume && agent_session);
+            let terminal = Terminal::spawn(
+                command,
+                snapshot,
+                settings.scrollback,
+                size,
+                agent::is_provider(preset).then_some(preset),
+            )?;
+            let tx = self.store.db.unchecked_transaction()?;
+            self.store.session_status(id, "running", None, None)?;
+            if !resume && agent::is_provider(preset) {
+                tx.execute(
+                    "UPDATE terminal_sessions SET native_session_id=?2,resume_id=?2,native_session_source=?3 WHERE id=?1",
+                    rusqlite::params![id, assigned, assigned.as_ref().map(|_| "assigned")],
+                )?;
+            }
+            tx.commit()?;
+            Ok((terminal, events, baseline, warning))
+        })();
+        let (terminal, events, baseline, warning) = match result {
+            Ok(value) => value,
+            Err(error) => return self.continue_failed(&session, error, focus),
+        };
         self.terminals.history.remove(id);
         self.terminals.live.insert(id.into(), terminal);
         self.hook_files.insert(id.into(), events);
         if let Some(baseline) = baseline {
             self.opencode_before.insert(id.into(), baseline);
         }
-        let mut update = self.show_session(id)?;
-        update.message = warning;
-        Ok(update)
+        if focus {
+            let mut update = self.show_session(id)?;
+            update.message = warning;
+            Ok(update)
+        } else {
+            let frame = self
+                .terminals
+                .live
+                .get_mut(id)
+                .map(|terminal| terminal.screen.frame());
+            Ok(Update {
+                data: Some(self.data()?),
+                frames: frame.into_iter().map(|frame| (id.into(), frame)).collect(),
+                message: warning,
+                ..Update::default()
+            })
+        }
+    }
+
+    fn continue_failed(
+        &mut self,
+        session: &Session,
+        error: anyhow::Error,
+        focus: bool,
+    ) -> Result<Update> {
+        let message = format!("{error:#}");
+        self.store
+            .session_status(&session.id, "error", None, Some(&message))?;
+        let summary = format!("Could not continue {}: {message}", session.title);
+        if focus {
+            let mut update = self.show_session(&session.id)?;
+            update.message = Some(summary);
+            Ok(update)
+        } else {
+            Ok(Update {
+                data: Some(self.data()?),
+                message: Some(summary),
+                ..Update::default()
+            })
+        }
     }
 
     pub fn input(&mut self, id: &str, bytes: Vec<u8>) -> Result<Update> {
@@ -717,7 +867,15 @@ impl Workspace {
         }
         for (id, result) in exited {
             let term = self.terminals.live.get_mut(&id).unwrap();
-            self.store.save_snapshot(&id, &term.screen.snapshot())?;
+            let snapshot = term.screen.snapshot();
+            if self.shutting_down {
+                self.store.suspend_session(&id, &snapshot, None)?;
+                self.terminals.live.remove(&id);
+                self.hook_files.remove(&id);
+                self.opencode_before.remove(&id);
+                continue;
+            }
+            self.store.save_snapshot(&id, &snapshot)?;
             let session = self.store.session(&id)?;
             let tx = self.store.db.unchecked_transaction()?;
             let status = if result.error.is_some() {
@@ -731,20 +889,18 @@ impl Workspace {
                 project: session.project_id,
                 worktree: session.worktree,
             };
-            if !self.shutting_down {
-                store::detach(
-                    &tx,
-                    &scope.project,
-                    scope
-                        .worktree
-                        .as_deref()
-                        .map(store::path_text)
-                        .transpose()?
-                        .unwrap_or(""),
-                    &id,
-                )?;
-                update.exits.push(id.clone());
-            }
+            store::detach(
+                &tx,
+                &scope.project,
+                scope
+                    .worktree
+                    .as_deref()
+                    .map(store::path_text)
+                    .transpose()?
+                    .unwrap_or(""),
+                &id,
+            )?;
+            update.exits.push(id.clone());
             tx.commit()?;
             self.terminals.live.remove(&id);
             self.hook_files.remove(&id);
@@ -965,21 +1121,94 @@ impl Workspace {
     pub fn shutdown(mut self) -> Result<()> {
         self.shutting_down = true;
         let processes = agent::processes()?;
-        for terminal in self.terminals.live.values_mut() {
-            terminal.refresh_process(&processes);
-            terminal.stop()?;
+        let sessions: HashMap<_, _> = self
+            .store
+            .sessions()?
+            .into_iter()
+            .map(|session| (session.id.clone(), session))
+            .collect();
+        let ids: Vec<_> = self.terminals.live.keys().cloned().collect();
+        let mut suspended = Vec::with_capacity(ids.len());
+        for id in &ids {
+            let Some(terminal) = self.terminals.live.get(id) else {
+                continue;
+            };
+            let cwd = sessions
+                .get(id)
+                .and_then(|session| terminal_cwd(&self.store, session, terminal.pid));
+            self.store.set_last_cwd(id, cwd.as_deref())?;
+            let shell = sessions
+                .get(id)
+                .is_none_or(|session| !session_is_agent(session));
+            suspended.push((id.clone(), shell));
         }
-        let end = Instant::now() + Duration::from_millis(900);
+        for (id, shell) in suspended {
+            if let Some(terminal) = self.terminals.live.get_mut(&id) {
+                terminal.refresh_process(&processes);
+                terminal.suspend(shell)?;
+            }
+        }
+        let end = Instant::now() + Duration::from_millis(1200);
         while !self.terminals.live.is_empty() && Instant::now() < end {
             self.tick()?;
             std::thread::sleep(Duration::from_millis(12));
         }
         for (id, mut terminal) in self.terminals.live.drain() {
-            self.store.save_snapshot(&id, &terminal.screen.snapshot())?;
-            self.store
-                .session_status(&id, "exited", None, Some("Orbit runtime stopped"))?;
+            let snapshot = terminal.screen.snapshot();
+            self.store.suspend_session(&id, &snapshot, None)?;
         }
         self.store.shutdown()
+    }
+}
+
+fn session_is_agent(session: &Session) -> bool {
+    session.is_agent_session
+        || agent::is_provider(&session.preset)
+        || session.native_provider.is_some()
+        || session.native_id.is_some()
+}
+
+fn terminal_cwd(store: &Store, session: &Session, pid: u32) -> Option<PathBuf> {
+    let project = store.project(&session.project_id).ok()?;
+    let checkout = git::checkout(&project, session.worktree.as_deref()).ok()?;
+    let cwd = agent::directory(pid).ok().flatten()?;
+    git::scoped_folder(&checkout, &cwd).ok()
+}
+
+fn merge_update(target: &mut Update, next: Update) {
+    if next.data.is_some() {
+        target.data = next.data;
+    }
+    if next.workspace.is_some() {
+        target.workspace = next.workspace;
+    }
+    if next.git.is_some() {
+        target.git = next.git;
+    }
+    target.frames.extend(next.frames);
+    if next.agents.is_some() {
+        target.agents = next.agents;
+    }
+    if next.detail.is_some() {
+        target.detail = next.detail;
+    }
+    if next.selected_task.is_some() {
+        target.selected_task = next.selected_task;
+    }
+    if next.diff.is_some() {
+        target.diff = next.diff;
+    }
+    if next.focus.is_some() {
+        target.focus = next.focus;
+    }
+    target.exits.extend(next.exits);
+    target.cleared_history |= next.cleared_history;
+    target.reset_scope |= next.reset_scope;
+    if let Some(message) = next.message {
+        target.message = Some(match target.message.take() {
+            Some(existing) => format!("{existing} · {message}"),
+            None => message,
+        });
     }
 }
 
