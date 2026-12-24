@@ -319,7 +319,7 @@ pub(in crate::ui) fn git_drawer(s: &State, p: &Palette, k: &Kit) -> El {
                     .py(8.0),
             );
         } else {
-            if conflict_count > 0 {
+            if !status.files.is_empty() && conflict_count > 0 {
                 files = files.child(
                     col()
                         .w_full()
@@ -348,48 +348,37 @@ pub(in crate::ui) fn git_drawer(s: &State, p: &Palette, k: &Kit) -> El {
                         ),
                 );
             }
-            if staged_count == 0 && unstaged_count == 0 {
+            if !status.files.is_empty() {
+                let scope_commit = scope.clone();
+                let message = s.git_commit_message.text.trim().to_owned();
                 files = files.child(
-                    label("Working tree clean", 12.0, 520.0, p.quiet)
-                        .px(6.0)
-                        .py(8.0),
+                    col()
+                        .w_full()
+                        .gap(6.0)
+                        .child(
+                            TextArea::new(&s.git_commit_message)
+                                .label("Commit message")
+                                .placeholder("Message")
+                                .rows(3)
+                                .width(None)
+                                .max_height(128.0)
+                                .disabled(staged_count == 0 || conflict_count > 0 || s.git_busy)
+                                .return_inserts_newline(true)
+                                .on_edit(|s: &mut State| &mut s.git_commit_message)
+                                .build(k)
+                                .key("git-commit-message"),
+                        )
+                        .child(git_action_group(
+                            staged_count,
+                            unstaged_count,
+                            conflict_count,
+                            s.git_busy,
+                            scope_commit,
+                            message,
+                            k,
+                        )),
                 );
             }
-            let scope_commit = scope.clone();
-            let message = s.git_commit_message.text.trim().to_owned();
-            files = files.child(
-                col()
-                    .w_full()
-                    .gap(6.0)
-                    .child(
-                        TextArea::new(&s.git_commit_message)
-                            .label("Commit message")
-                            .placeholder(if conflict_count > 0 {
-                                "Resolve conflicts before committing"
-                            } else if staged_count == 0 {
-                                "Stage changes before writing a message"
-                            } else {
-                                "Message"
-                            })
-                            .rows(3)
-                            .width(None)
-                            .max_height(128.0)
-                            .disabled(staged_count == 0 || conflict_count > 0 || s.git_busy)
-                            .return_inserts_newline(true)
-                            .on_edit(|s: &mut State| &mut s.git_commit_message)
-                            .build(k)
-                            .key("git-commit-message"),
-                    )
-                    .child(git_action_group(
-                        staged_count,
-                        unstaged_count,
-                        conflict_count,
-                        s.git_busy,
-                        scope_commit,
-                        message,
-                        k,
-                    )),
-            );
         }
         if status.worktrees.iter().any(|tree| !tree.primary) {
             files = files.child(worktrees(status, scope, p, k));
@@ -529,14 +518,34 @@ pub(in crate::ui) fn git_drawer(s: &State, p: &Palette, k: &Kit) -> El {
                     .py(12.0),
             );
         } else if status.files.is_empty() {
+            let tracking_message = match status.upstream.as_deref() {
+                Some(upstream) if status.ahead == 0 && status.behind == 0 => {
+                    format!("Nothing ahead of {upstream}")
+                }
+                Some(upstream) if status.ahead > 0 && status.behind > 0 => format!(
+                    "{} ahead · {} behind {upstream}",
+                    status.ahead, status.behind
+                ),
+                Some(upstream) if status.ahead > 0 => format!(
+                    "{} commit{} ahead of {upstream}",
+                    status.ahead,
+                    if status.ahead == 1 { "" } else { "s" }
+                ),
+                Some(upstream) => format!(
+                    "{} commit{} behind {upstream}",
+                    status.behind,
+                    if status.behind == 1 { "" } else { "s" }
+                ),
+                None => "No upstream branch".into(),
+            };
             files = files.child(
                 col()
                     .w_full()
-                    .py(36.0)
-                    .items_center()
-                    .gap(8.0)
-                    .child(rune::icon(&icons::CIRCLE_CHECK, 22.0).color(p.green))
-                    .child(label("Working tree clean", 12.5, 520.0, p.quiet)),
+                    .gap(6.0)
+                    .px(7.0)
+                    .py(15.0)
+                    .child(label("No changes", 18.0, 560.0, p.ink))
+                    .child(label(tracking_message, 15.0, 440.0, p.quiet)),
             );
         }
     } else {

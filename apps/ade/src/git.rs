@@ -44,6 +44,9 @@ impl GitFile {
 pub struct Status {
     pub repository: bool,
     pub branch: Option<String>,
+    pub upstream: Option<String>,
+    pub ahead: usize,
+    pub behind: usize,
     pub branches: Vec<String>,
     pub files: Vec<GitFile>,
     pub worktrees: Vec<Worktree>,
@@ -193,13 +196,50 @@ pub fn status(project: &Project, scope: Option<&Path>) -> Result<Status> {
     if !repo_at(&dir)? {
         return Ok(Status::default());
     }
+    let tracking = tracking(&dir)?;
     Ok(Status {
         repository: true,
         branch: branch(&dir)?,
+        upstream: tracking.as_ref().map(|tracking| tracking.0.clone()),
+        ahead: tracking.as_ref().map_or(0, |tracking| tracking.1),
+        behind: tracking.as_ref().map_or(0, |tracking| tracking.2),
         branches: branches(&dir)?,
         files: files(&dir)?,
         worktrees: worktrees(&project.path)?,
     })
+}
+
+fn tracking(dir: &Path) -> Result<Option<(String, usize, usize)>> {
+    let status = git(
+        dir,
+        &[
+            "status",
+            "--porcelain=v2",
+            "--branch",
+            "--untracked-files=no",
+        ],
+    )?;
+    let mut upstream = None;
+    let mut ahead = 0;
+    let mut behind = 0;
+    for line in status.lines() {
+        if let Some(value) = line.strip_prefix("# branch.upstream ") {
+            upstream = Some(value.to_owned());
+        } else if let Some(value) = line.strip_prefix("# branch.ab ") {
+            let mut counts = value.split_whitespace();
+            ahead = counts
+                .next()
+                .and_then(|count| count.strip_prefix('+'))
+                .and_then(|count| count.parse().ok())
+                .unwrap_or_default();
+            behind = counts
+                .next()
+                .and_then(|count| count.strip_prefix('-'))
+                .and_then(|count| count.parse().ok())
+                .unwrap_or_default();
+        }
+    }
+    Ok(upstream.map(|upstream| (upstream, ahead, behind)))
 }
 
 pub fn branches(dir: &Path) -> Result<Vec<String>> {
