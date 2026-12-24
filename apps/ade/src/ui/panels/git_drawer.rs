@@ -51,11 +51,29 @@ enum GitAction {
     StageAll,
 }
 
+fn request_git(
+    s: &mut State,
+    operation: impl FnOnce(&mut Workspace) -> Result<Update> + Send + 'static,
+) {
+    if s.git_busy {
+        return;
+    }
+    s.git_busy = true;
+    let sent = s
+        .service
+        .as_ref()
+        .is_some_and(|service| service.send(Request::Run(Box::new(operation))).is_ok());
+    if !sent {
+        s.git_busy = false;
+        s.notice = Some("The local Orbit workspace is unavailable".into());
+    }
+}
+
 fn run_git_action(s: &mut State, action: GitAction) {
     let Some(scope) = s.scope.clone() else {
         return;
     };
-    s.request(move |core| {
+    request_git(s, move |core| {
         let project = core.store.project(&scope.project)?;
         match action {
             GitAction::Fetch => git::fetch(&project, scope.worktree.as_deref())?,
@@ -65,18 +83,26 @@ fn run_git_action(s: &mut State, action: GitAction) {
     });
 }
 
-fn git_action_group(staged_count: usize, scope: Scope, message: String, k: &Kit) -> El {
+fn git_action_group(
+    staged_count: usize,
+    unstaged_count: usize,
+    conflict_count: usize,
+    busy: bool,
+    scope: Scope,
+    message: String,
+    k: &Kit,
+) -> El {
     let committing = staged_count > 0;
     let primary = if committing {
-        Button::new("Commit")
+        Button::new(if busy { "Working…" } else { "Commit" })
             .icon(&icons::CHECKLIST)
             .variant(ButtonVariant::Submit)
             .control_size(ControlSize::Small)
-            .disabled(message.is_empty())
+            .disabled(message.is_empty() || conflict_count > 0 || busy)
             .on_press(move |s: &mut State, _: &mut Tx| {
                 let scope = scope.clone();
                 let message = message.clone();
-                s.request(move |core| {
+                request_git(s, move |core| {
                     let project = core.store.project(&scope.project)?;
                     git::commit(&project, scope.worktree.as_deref(), &message)?;
                     let mut update = core.git(scope)?;
@@ -88,10 +114,16 @@ fn git_action_group(staged_count: usize, scope: Scope, message: String, k: &Kit)
             .key("git-commit")
             .grow(1.0)
     } else {
-        Button::new("Stage All")
+        Button::new(if busy { "Working…" } else { "Stage All" })
             .icon(&icons::PLUS)
             .variant(ButtonVariant::Outline)
             .control_size(ControlSize::Small)
+            .disabled(unstaged_count == 0 || conflict_count > 0 || busy)
+            .help(if conflict_count > 0 {
+                "Resolve conflicted files individually before staging all changes"
+            } else {
+                "Stage all changed files"
+            })
             .on_press(|s: &mut State, _: &mut Tx| run_git_action(s, GitAction::StageAll))
             .build(k)
             .key("git-stage-all")
@@ -104,6 +136,7 @@ fn git_action_group(staged_count: usize, scope: Scope, message: String, k: &Kit)
             IconButtonVariant::Outline
         })
         .side(20.0)
+        .disabled(busy)
         .on_press(|s: &mut State, tx: &mut Tx| show_git_actions(s, tx))
         .build(k)
         .key("git-action-menu");
@@ -117,12 +150,20 @@ fn git_action_group(staged_count: usize, scope: Scope, message: String, k: &Kit)
 }
 
 fn show_git_actions(s: &mut State, tx: &mut Tx) {
+    if s.git_busy {
+        return;
+    }
     let mut menu = PopupMenu::new()
         .item(PopupItem::new("refresh", "Refresh changes").symbol("arrow.clockwise"));
     if s.git.as_ref().is_some_and(|status| status.repository) {
-        menu = menu
-            .item(PopupItem::new("fetch", "Fetch from remote").symbol("arrow.down"))
-            .item(PopupItem::new("stage-all", "Stage all changes").symbol("plus"));
+        menu = menu.item(PopupItem::new("fetch", "Fetch from remote").symbol("arrow.down"));
+        if !s
+            .git
+            .as_ref()
+            .is_some_and(|status| status.files.iter().any(|file| file.is_conflicted()))
+        {
+            menu = menu.item(PopupItem::new("stage-all", "Stage all changes").symbol("plus"));
+        }
     }
     menu = menu.item(PopupItem::new("reveal", "Reveal project in Finder").symbol("folder"));
     tx.popup_menu(
@@ -183,7 +224,7 @@ fn show_branch_picker(s: &mut State, tx: &mut Tx) {
             if s.git.as_ref().and_then(|status| status.branch.as_deref()) == Some(&branch) {
                 return;
             }
-            s.request(move |core| {
+            request_git(s, move |core| {
                 let project = core.store.project(&scope.project)?;
                 git::switch_branch(&project, scope.worktree.as_deref(), &branch)?;
                 core.git(scope)
@@ -205,6 +246,7 @@ pub(in crate::ui) fn git_drawer(s: &State, p: &Palette, k: &Kit) -> El {
                 .trailing(rune::icon(&icons::CHEVRON_DOWN, 11.0).color(p.quiet))
                 .variant(ButtonVariant::Ghost)
                 .control_size(ControlSize::Small)
+                .disabled(s.git_busy)
                 .on_press(|s: &mut State, tx: &mut Tx| show_branch_picker(s, tx))
                 .build(k)
                 .key("git-branch-select"),
@@ -258,12 +300,17 @@ pub(in crate::ui) fn git_drawer(s: &State, p: &Palette, k: &Kit) -> El {
         let staged_count = status
             .files
             .iter()
-            .filter(|file| !matches!(file.staged, ' ' | '?'))
+            .filter(|file| file.has_staged_changes())
             .count();
         let unstaged_count = status
             .files
             .iter()
             .filter(|file| file.unstaged != ' ' || file.staged == '?')
+            .count();
+        let conflict_count = status
+            .files
+            .iter()
+            .filter(|file| file.is_conflicted())
             .count();
         if !status.repository {
             files = files.child(
@@ -271,7 +318,43 @@ pub(in crate::ui) fn git_drawer(s: &State, p: &Palette, k: &Kit) -> El {
                     .px(6.0)
                     .py(8.0),
             );
-        } else if staged_count > 0 || unstaged_count > 0 {
+        } else {
+            if conflict_count > 0 {
+                files = files.child(
+                    col()
+                        .w_full()
+                        .gap(3.0)
+                        .padding(8.0)
+                        .radius(6.0)
+                        .fill(p.red.alpha(0.10))
+                        .border(1.0, p.red.alpha(0.35))
+                        .child(label(
+                            format!(
+                                "{conflict_count} conflicted file{}",
+                                if conflict_count == 1 { "" } else { "s" }
+                            ),
+                            11.5,
+                            650.0,
+                            p.red,
+                        ))
+                        .child(
+                            label(
+                                "Resolve each file, then stage it to mark the conflict resolved.",
+                                10.5,
+                                440.0,
+                                p.quiet,
+                            )
+                            .wrap(),
+                        ),
+                );
+            }
+            if staged_count == 0 && unstaged_count == 0 {
+                files = files.child(
+                    label("Working tree clean", 12.0, 520.0, p.quiet)
+                        .px(6.0)
+                        .py(8.0),
+                );
+            }
             let scope_commit = scope.clone();
             let message = s.git_commit_message.text.trim().to_owned();
             files = files.child(
@@ -281,22 +364,31 @@ pub(in crate::ui) fn git_drawer(s: &State, p: &Palette, k: &Kit) -> El {
                     .child(
                         TextArea::new(&s.git_commit_message)
                             .label("Commit message")
-                            .placeholder("Message")
+                            .placeholder(if conflict_count > 0 {
+                                "Resolve conflicts before committing"
+                            } else if staged_count == 0 {
+                                "Stage changes before writing a message"
+                            } else {
+                                "Message"
+                            })
                             .rows(3)
                             .width(None)
                             .max_height(128.0)
+                            .disabled(staged_count == 0 || conflict_count > 0 || s.git_busy)
                             .return_inserts_newline(true)
                             .on_edit(|s: &mut State| &mut s.git_commit_message)
                             .build(k)
                             .key("git-commit-message"),
                     )
-                    .child(git_action_group(staged_count, scope_commit, message, k)),
-            );
-        } else {
-            files = files.child(
-                label("Working tree clean", 12.0, 520.0, p.quiet)
-                    .px(6.0)
-                    .py(8.0),
+                    .child(git_action_group(
+                        staged_count,
+                        unstaged_count,
+                        conflict_count,
+                        s.git_busy,
+                        scope_commit,
+                        message,
+                        k,
+                    )),
             );
         }
         if status.worktrees.iter().any(|tree| !tree.primary) {
@@ -308,7 +400,7 @@ pub(in crate::ui) fn git_drawer(s: &State, p: &Palette, k: &Kit) -> El {
                 .iter()
                 .filter(|file| {
                     if staged {
-                        !matches!(file.staged, ' ' | '?')
+                        !matches!(file.staged, ' ' | '?') && !file.is_conflicted()
                     } else {
                         file.unstaged != ' ' || file.staged == '?'
                     }
@@ -340,6 +432,8 @@ pub(in crate::ui) fn git_drawer(s: &State, p: &Palette, k: &Kit) -> El {
                 let path_view = file.path.clone();
                 let path_stage = file.path.clone();
                 let name = file.path.clone();
+                let conflicted = file.is_conflicted();
+                let includes_unstaged = !staged && file.staged != ' ' && file.staged != '?';
                 let mark = if staged { file.staged } else { file.unstaged };
                 let ink = match mark {
                     'A' | '?' => p.green,
@@ -388,19 +482,42 @@ pub(in crate::ui) fn git_drawer(s: &State, p: &Palette, k: &Kit) -> El {
                                 .grow(1.0)
                                 .min_w(0.0),
                         )
-                        .child(small_action(
-                            k,
-                            if staged { &icons::MINUS } else { &icons::PLUS },
-                            if staged { "Unstage file" } else { "Stage file" },
-                            move |s, _| {
-                                let (scope, path) = (scope_stage.clone(), path_stage.clone());
-                                s.request(move |core| {
-                                    let project = core.store.project(&scope.project)?;
-                                    git::stage(&project, scope.worktree.as_deref(), &path, staged)?;
-                                    core.git(scope)
-                                });
-                            },
-                        )),
+                        .child(
+                            small_action(
+                                k,
+                                if staged { &icons::MINUS } else { &icons::PLUS },
+                                if conflicted {
+                                    "Mark conflict resolved"
+                                } else if staged {
+                                    "Unstage file"
+                                } else {
+                                    "Stage entire file"
+                                },
+                                move |s, _| {
+                                    let (scope, path) = (scope_stage.clone(), path_stage.clone());
+                                    request_git(s, move |core| {
+                                        let project = core.store.project(&scope.project)?;
+                                        git::stage(
+                                            &project,
+                                            scope.worktree.as_deref(),
+                                            &path,
+                                            staged,
+                                        )?;
+                                        core.git(scope)
+                                    });
+                                },
+                            )
+                            .disabled(s.git_busy)
+                            .help(if conflicted {
+                                "Resolve the file contents, then stage it to mark it resolved"
+                            } else if includes_unstaged {
+                                "Stages the entire file, including its current unstaged edits"
+                            } else if staged {
+                                "Remove this file from the index"
+                            } else {
+                                "Stage the entire file"
+                            }),
+                        ),
                 );
             }
         }

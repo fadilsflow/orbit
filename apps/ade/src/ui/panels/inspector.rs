@@ -1,8 +1,10 @@
 use std::path::Path;
 
 use super::*;
-use design::{badge, divider_h, icon_control, icons, search_field, small_action};
-use rune_kit::{BadgeVariant, shell::SidebarRow};
+use design::{
+    badge, divider_h, icon_button, icon_control, icons, outline_button, search_field, small_action,
+};
+use rune_kit::{BadgeVariant, Button, ButtonVariant, ControlSize, shell::SidebarRow};
 
 pub(in crate::ui) fn activity_rail(s: &State, p: &Palette, k: &Kit) -> El {
     let selected = s.git_is_open().then_some(s.inspector_panel);
@@ -195,6 +197,46 @@ fn explorer_tree(
 }
 
 fn task_inspector(s: &State, p: &Palette, k: &Kit) -> El {
+    let Some(scope) = &s.scope else {
+        return col()
+            .key("task-inspector")
+            .w_full()
+            .h_full()
+            .gap(10.0)
+            .padding(10.0)
+            .fill(p.surface)
+            .border_sides([0.0, 0.0, 0.0, 1.0], p.rule)
+            .child(inspector_header("Tasks", "Quick access", k, p))
+            .child(divider_h(k))
+            .child(
+                label(
+                    "Select a project to manage its tasks here.",
+                    12.0,
+                    440.0,
+                    p.quiet,
+                )
+                .wrap()
+                .py(12.0),
+            );
+    };
+    let project = s
+        .data
+        .projects
+        .iter()
+        .find(|project| project.id == scope.project);
+    let tasks: Vec<_> = s
+        .data
+        .tasks
+        .iter()
+        .filter(|task| task.project_id == scope.project)
+        .filter(|task| {
+            let query = s.task_search.text.trim().to_lowercase();
+            query.is_empty()
+                || task.title.to_lowercase().contains(&query)
+                || task.id.to_lowercase().contains(&query)
+        })
+        .collect();
+    let project_id = scope.project.clone();
     let mut panel = col()
         .key("task-inspector")
         .w_full()
@@ -203,57 +245,204 @@ fn task_inspector(s: &State, p: &Palette, k: &Kit) -> El {
         .padding(10.0)
         .fill(p.surface)
         .border_sides([0.0, 0.0, 0.0, 1.0], p.rule)
-        .child(inspector_header("Tasks", "Project work", k, p))
+        .child(inspector_header(
+            "Tasks",
+            project.map_or("Project work", |project| &project.name),
+            k,
+            p,
+        ))
+        .child(
+            row()
+                .center_y()
+                .gap(6.0)
+                .child(label(format!("{} tasks", tasks.len()), 11.0, 500.0, p.quiet).grow(1.0))
+                .child(
+                    Button::new("New")
+                        .icon(&icons::PLUS)
+                        .variant(ButtonVariant::Submit)
+                        .control_size(ControlSize::Small)
+                        .on_press(move |s: &mut State| tasks::new_task(s, &project_id))
+                        .build(k)
+                        .key("inspector-new-task"),
+                ),
+        )
+        .child(
+            search_field(k, "Find a task…", &s.task_search, |s| &mut s.task_search)
+                .key("inspector-task-search"),
+        )
         .child(divider_h(k));
-    let Some(scope) = &s.scope else {
-        return panel.child(
-            label("Select a project to view its tasks.", 12.0, 440.0, p.quiet)
-                .wrap()
-                .py(12.0),
-        );
-    };
-    let tasks: Vec<_> = s
-        .data
-        .tasks
-        .iter()
-        .filter(|task| task.project_id == scope.project)
-        .collect();
-    if tasks.is_empty() {
-        panel = panel.child(label("No tasks in this project yet.", 12.0, 440.0, p.quiet).py(10.0));
-    } else {
-        let mut list = col().w_full().gap(3.0);
-        for task in tasks.iter().take(40) {
-            let id = task.id.clone();
-            let selected = s.current_task.as_deref() == Some(task.id.as_str());
-            list = list.child(
-                SidebarRow::new(&task.title)
-                    .height(34.0)
-                    .avatar(label(
-                        "•",
-                        14.0,
-                        700.0,
-                        if task.blocked { p.red } else { p.accent },
-                    ))
-                    .trailing(badge(
-                        k,
-                        &task.status,
-                        if task.blocked {
-                            BadgeVariant::Danger
+
+    let mut list = col().w_full().gap(3.0);
+    for task in tasks.iter().take(50) {
+        let id = task.id.clone();
+        let selected = s.current_task.as_deref() == Some(task.id.as_str());
+        list = list.child(
+            col()
+                .key(format!("inspector-task-{}", task.id))
+                .w_full()
+                .gap(5.0)
+                .padding(8.0)
+                .radius(7.0)
+                .fill(if selected { p.selected } else { p.elevated })
+                .border(
+                    1.0,
+                    if selected {
+                        p.accent.alpha(0.5)
+                    } else {
+                        p.rule_subtle
+                    },
+                )
+                .on_press(move |s: &mut State, _: &mut Tx| tasks::select_task(s, id.clone()))
+                .child(label(&task.title, 12.0, 560.0, p.ink).wrap().max_h(38.0))
+                .child(
+                    row()
+                        .center_y()
+                        .gap(5.0)
+                        .child(
+                            label(&task.id, 10.0, 500.0, p.faint)
+                                .font(rune::TextStyle::new(10.0, 500.0).mono())
+                                .grow(1.0),
+                        )
+                        .child(if task.blocked {
+                            badge(k, "Blocked", BadgeVariant::Danger)
                         } else {
-                            BadgeVariant::Subtle
+                            badge(k, &task.status, BadgeVariant::Subtle)
+                        }),
+                ),
+        );
+    }
+    if tasks.is_empty() {
+        list = list.child(
+            col()
+                .w_full()
+                .padding(14.0)
+                .gap(5.0)
+                .child(label(
+                    if s.task_search.text.trim().is_empty() {
+                        "Nothing queued yet"
+                    } else {
+                        "No matching tasks"
+                    },
+                    12.0,
+                    560.0,
+                    p.ink,
+                ))
+                .child(label("Create a task or adjust your search.", 11.0, 440.0, p.quiet).wrap()),
+        );
+    }
+    panel = panel.child(scroll("inspector-task-list", list).grow(1.0).min_h(0.0));
+
+    if let Some(task) = s.current_task.as_ref().and_then(|id| {
+        s.data
+            .tasks
+            .iter()
+            .find(|task| &task.id == id && task.project_id == scope.project)
+    }) {
+        let edit = task.clone();
+        let task_id = task.id.clone();
+        let mut actions = row()
+            .w_full()
+            .center_y()
+            .gap(5.0)
+            .child(outline_button(k, "Edit", move |s, _| {
+                dialogs::edit_task(s, edit.clone(), None)
+            }))
+            .child(icon_button(
+                k,
+                &icons::SETTINGS_GEAR,
+                "Task actions",
+                move |s, tx| {
+                    let id = task_id.clone();
+                    let mut choices = vec![
+                        ("note".into(), "Add note…".into()),
+                        ("delete".into(), "Delete task…".into()),
+                    ];
+                    choices.extend(s.data.workflows.iter().map(|state| {
+                        (
+                            format!("status:{}", state.name),
+                            format!("Move to {}", state.name),
+                        )
+                    }));
+                    dialogs::picker(
+                        s,
+                        tx,
+                        "inspector-task-actions",
+                        "",
+                        choices,
+                        move |s, action, _| {
+                            if action == "note" {
+                                s.dialog = Some(Dialog::new(Form::Note(id.clone()), &[""]))
+                            } else if action == "delete" {
+                                s.dialog = Some(Dialog::new(Form::DeleteTask(id.clone()), &[]))
+                            } else if let Some(status) = action.strip_prefix("status:") {
+                                let (id, status) = (id.clone(), status.to_owned());
+                                s.change(move |core| {
+                                    let mut task = core.store.task(&id)?;
+                                    task.status = status;
+                                    core.store.save_task(&task)?;
+                                    Ok(())
+                                });
+                            }
                         },
-                    ))
-                    .selected(selected)
-                    .on_select(move |s: &mut State, _| {
-                        s.set_view(View::Tasks);
-                        tasks::select_task(s, id.clone());
+                    );
+                },
+            ))
+            .child(el().grow(1.0));
+        let start_id = task.id.clone();
+        let session = s
+            .data
+            .sessions
+            .iter()
+            .filter(|session| session.task_id.as_ref() == Some(&task.id) && !session.archived)
+            .max_by_key(|session| &session.last_used);
+        if let Some(session) = session {
+            let session_id = session.id.clone();
+            let running = session.status == "running";
+            actions = actions.child(outline_button(k, "Continue", move |s, _| {
+                if running {
+                    s.show_session(session_id.clone());
+                } else {
+                    s.dialog = Some(Dialog::new(
+                        Form::Restart(session_id.clone(), true),
+                        &["", ""],
+                    ));
+                }
+            }));
+        } else {
+            actions = actions.child(
+                Button::new("Start")
+                    .icon(&icons::TERMINAL)
+                    .variant(ButtonVariant::Submit)
+                    .control_size(ControlSize::Small)
+                    .on_press(move |s: &mut State| {
+                        s.dialog = Some(Dialog::new(
+                            Form::StartTask(start_id.clone()),
+                            &["codex", ""],
+                        ))
                     })
-                    .build(k)
-                    .key(format!("inspector-task-{}", task.id))
-                    .help(task.id.clone()),
+                    .build(k),
             );
         }
-        panel = panel.child(scroll("inspector-task-list", list).grow(1.0).min_h(0.0));
+        panel = panel
+            .child(divider_h(k))
+            .child(label(&task.title, 13.0, 620.0, p.ink).wrap())
+            .child(actions);
+        if task.blocked {
+            panel = panel.child(badge(
+                k,
+                if task.block_reason.is_empty() {
+                    "Blocked"
+                } else {
+                    &task.block_reason
+                },
+                BadgeVariant::Danger,
+            ));
+        }
+        if !task.next_action.is_empty() {
+            panel = panel
+                .child(label("Next", 10.5, 650.0, p.quiet))
+                .child(label(&task.next_action, 11.5, 440.0, p.ink).wrap());
+        }
     }
     panel.child(divider_h(k)).child(
         small_action(

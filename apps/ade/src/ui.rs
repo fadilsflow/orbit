@@ -96,6 +96,7 @@ struct State {
     painted: std::cell::RefCell<HashMap<String, Painted>>,
     agents: HashMap<String, (String, Option<String>)>,
     git: Option<git::Status>,
+    git_busy: bool,
     diff: Option<(String, String)>,
     diff_model: rune_kit::diff::DiffState,
     detail: Option<(String, crate::domain::TaskDetail)>,
@@ -179,6 +180,8 @@ impl State {
                     self.workspace_index = self.workspace_history.len() - 1;
                 }
                 self.git = None;
+                self.git_busy = false;
+                self.git_commit_message = TextEdit::new("");
                 self.diff = None;
                 self.maximized = None;
                 self.scope = Some(scope.clone());
@@ -198,6 +201,10 @@ impl State {
         if let Some((scope, git)) = update.git
             && self.scope.as_ref() == Some(&scope)
         {
+            self.git_busy = false;
+            if !git.files.iter().any(git::GitFile::has_staged_changes) {
+                self.git_commit_message = TextEdit::new("");
+            }
             self.git = Some(git);
         }
         if !update.exits.is_empty() {
@@ -717,11 +724,24 @@ impl State {
 
     fn refresh_git(&mut self) {
         if let Some(scope) = self.scope.clone() {
-            self.request(move |core| core.git(scope));
+            if self.git_busy {
+                return;
+            }
+            self.git_busy = true;
+            let sent = self.service.as_ref().is_some_and(|service| {
+                service
+                    .send(Request::Run(Box::new(move |core| core.git(scope))))
+                    .is_ok()
+            });
+            if !sent {
+                self.git_busy = false;
+                self.notice = Some("The local Orbit workspace is unavailable".into());
+            }
         }
     }
 
     fn error(&mut self, error: anyhow::Error) {
+        self.git_busy = false;
         if let Some(value) = error.downcast_ref::<dialogs::ConfirmLaunch>() {
             self.dialog = Some(Dialog::new(Form::Concurrent(value.clone()), &[]));
         } else {

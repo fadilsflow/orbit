@@ -27,6 +27,19 @@ pub struct GitFile {
     pub unstaged: char,
 }
 
+impl GitFile {
+    pub fn has_staged_changes(&self) -> bool {
+        !matches!(self.staged, ' ' | '?' | 'U') && !self.is_conflicted()
+    }
+
+    pub fn is_conflicted(&self) -> bool {
+        matches!(
+            (self.staged, self.unstaged),
+            ('D', 'D' | 'U') | ('A', 'U') | ('U', 'D' | 'A' | 'U') | ('A', 'A')
+        )
+    }
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Status {
     pub repository: bool,
@@ -369,6 +382,10 @@ pub fn stage_all(project: &Project, scope: Option<&Path>) -> Result<()> {
         repo_at(&dir)?,
         "The selected folder is not a Git repository"
     );
+    ensure!(
+        !files(&dir)?.iter().any(GitFile::is_conflicted),
+        "Resolve conflicted files individually before staging all changes"
+    );
     git(&dir, &["add", "-A"])?;
     Ok(())
 }
@@ -391,10 +408,13 @@ pub fn commit(project: &Project, scope: Option<&Path>, message: &str) -> Result<
         repo_at(&dir)?,
         "The selected folder is not a Git repository"
     );
+    let files = files(&dir)?;
     ensure!(
-        files(&dir)?
-            .iter()
-            .any(|file| !matches!(file.staged, ' ' | '?')),
+        !files.iter().any(GitFile::is_conflicted),
+        "Resolve conflicted files before committing"
+    );
+    ensure!(
+        files.iter().any(GitFile::has_staged_changes),
         "Stage at least one change before committing"
     );
     git(&dir, &["commit", "-m", message])?;

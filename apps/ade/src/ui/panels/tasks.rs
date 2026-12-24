@@ -482,7 +482,7 @@ fn blank_task(s: &State, project: &str) -> Task {
     }
 }
 
-fn new_task(s: &mut State, project: &str) {
+pub(super) fn new_task(s: &mut State, project: &str) {
     dialogs::edit_task(s, blank_task(s, project), None);
 }
 
