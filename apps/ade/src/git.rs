@@ -47,9 +47,17 @@ pub struct Status {
     pub upstream: Option<String>,
     pub ahead: usize,
     pub behind: usize,
+    pub committed_files: Vec<CommittedFile>,
     pub branches: Vec<String>,
     pub files: Vec<GitFile>,
     pub worktrees: Vec<Worktree>,
+}
+
+#[derive(Clone, Debug)]
+pub struct CommittedFile {
+    pub path: String,
+    pub additions: usize,
+    pub deletions: usize,
 }
 
 fn git(cwd: &Path, args: &[&str]) -> Result<String> {
@@ -197,16 +205,67 @@ pub fn status(project: &Project, scope: Option<&Path>) -> Result<Status> {
         return Ok(Status::default());
     }
     let tracking = tracking(&dir)?;
+    let committed_files = match tracking.as_ref() {
+        Some((upstream, ahead, _)) if *ahead > 0 => committed_files(&dir, upstream)?,
+        _ => Vec::new(),
+    };
     Ok(Status {
         repository: true,
         branch: branch(&dir)?,
         upstream: tracking.as_ref().map(|tracking| tracking.0.clone()),
         ahead: tracking.as_ref().map_or(0, |tracking| tracking.1),
         behind: tracking.as_ref().map_or(0, |tracking| tracking.2),
+        committed_files,
         branches: branches(&dir)?,
         files: files(&dir)?,
         worktrees: worktrees(&project.path)?,
     })
+}
+
+fn committed_files(dir: &Path, upstream: &str) -> Result<Vec<CommittedFile>> {
+    let range = format!("{upstream}..HEAD");
+    let raw = git(dir, &["diff", "--numstat", "--no-renames", &range, "--"])?;
+    Ok(raw
+        .lines()
+        .filter_map(|line| {
+            let mut fields = line.splitn(3, '\t');
+            let additions = fields.next()?;
+            let deletions = fields.next()?;
+            let path = fields.next()?;
+            Some(CommittedFile {
+                path: path.to_owned(),
+                additions: additions.parse().unwrap_or_default(),
+                deletions: deletions.parse().unwrap_or_default(),
+            })
+        })
+        .collect())
+}
+
+pub fn committed_diff(project: &Project, scope: Option<&Path>, path: &str) -> Result<String> {
+    let dir = checkout(project, scope)?;
+    let Some((upstream, ahead, _)) = tracking(&dir)? else {
+        bail!("The current branch has no upstream");
+    };
+    ensure!(ahead > 0, "There are no unpushed commits");
+    ensure!(
+        committed_files(&dir, &upstream)?
+            .iter()
+            .any(|file| file.path == path),
+        "The file has no committed changes ahead of its upstream"
+    );
+    let range = format!("{upstream}..HEAD");
+    git(
+        &dir,
+        &[
+            "diff",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--no-color",
+            &range,
+            "--",
+            path,
+        ],
+    )
 }
 
 fn tracking(dir: &Path) -> Result<Option<(String, usize, usize)>> {
@@ -416,6 +475,17 @@ pub fn stage(project: &Project, scope: Option<&Path>, path: &str, unstage: bool)
     Ok(())
 }
 
+pub fn discard(project: &Project, scope: Option<&Path>, path: &str) -> Result<()> {
+    let dir = checkout(project, scope)?;
+    let file = changed_file(&dir, path)?;
+    if file.staged == '?' {
+        git(&dir, &["clean", "-f", "--", path])?;
+    } else {
+        git(&dir, &["restore", "--worktree", "--", path])?;
+    }
+    Ok(())
+}
+
 pub fn stage_all(project: &Project, scope: Option<&Path>) -> Result<()> {
     let dir = checkout(project, scope)?;
     ensure!(
@@ -437,6 +507,23 @@ pub fn fetch(project: &Project, scope: Option<&Path>) -> Result<()> {
         "The selected folder is not a Git repository"
     );
     git(&dir, &["fetch", "--prune"])?;
+    Ok(())
+}
+
+pub fn push(project: &Project, scope: Option<&Path>) -> Result<()> {
+    let dir = checkout(project, scope)?;
+    ensure!(
+        repo_at(&dir)?,
+        "The selected folder is not a Git repository"
+    );
+    let Some((upstream, ahead, _)) = tracking(&dir)? else {
+        bail!("Set an upstream branch before pushing");
+    };
+    ensure!(
+        ahead > 0,
+        "There are no local commits to push to {upstream}"
+    );
+    git(&dir, &["push"])?;
     Ok(())
 }
 

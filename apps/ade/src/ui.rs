@@ -97,6 +97,7 @@ struct State {
     agents: HashMap<String, (String, Option<String>)>,
     git: Option<git::Status>,
     git_busy: bool,
+    hovered_git_file: Option<String>,
     diff: Option<(String, String)>,
     diff_model: rune_kit::diff::DiffState,
     detail: Option<(String, crate::domain::TaskDetail)>,
@@ -181,6 +182,7 @@ impl State {
                 }
                 self.git = None;
                 self.git_busy = false;
+                self.hovered_git_file = None;
                 self.git_commit_message = TextEdit::new("");
                 self.diff = None;
                 self.maximized = None;
@@ -267,6 +269,24 @@ impl State {
             .as_ref()
             .is_none_or(|service| service.send(Request::Run(Box::new(operation))).is_err())
         {
+            self.notice = Some("The local Orbit workspace is unavailable".into());
+        }
+    }
+
+    fn request_git(
+        &mut self,
+        operation: impl FnOnce(&mut Workspace) -> Result<Update> + Send + 'static,
+    ) {
+        if self.git_busy {
+            return;
+        }
+        self.git_busy = true;
+        if self
+            .service
+            .as_ref()
+            .is_none_or(|service| service.send(Request::Run(Box::new(operation))).is_err())
+        {
+            self.git_busy = false;
             self.notice = Some("The local Orbit workspace is unavailable".into());
         }
     }
@@ -869,6 +889,7 @@ pub fn run(root: PathBuf) {
         ],
         ..AppSpec::new("Orbit", (1310.0, 820.0), State::default, view)
     })
+    .maximized(true)
     .titlebar(rune::Titlebar::new(design::CHROME_HEIGHT))
     .on_key_capture(shortcut)
     .on_ime(terminal::ime)

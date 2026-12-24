@@ -45,64 +45,149 @@ fn worktrees(status: &git::Status, scope: &Scope, p: &Palette, k: &Kit) -> El {
     section.child(divider_h(k))
 }
 
+fn committed_files_section(status: &git::Status, scope: &Scope, p: &Palette, k: &Kit) -> El {
+    let mut section = col().w_full().gap(4.0).pt(9.0).child(
+        row()
+            .w_full()
+            .center_y()
+            .gap(7.0)
+            .px(4.0)
+            .py(5.0)
+            .child(label("COMMITTED", 11.5, 680.0, p.quiet))
+            .child(badge(
+                k,
+                status.committed_files.len().to_string(),
+                BadgeVariant::Subtle,
+            )),
+    );
+    for file in &status.committed_files {
+        let name = file.path.rsplit('/').next().unwrap_or(&file.path);
+        let parent = file.path.rsplit_once('/').map_or("", |(parent, _)| parent);
+        let path = file.path.clone();
+        let path_for_preview = path.clone();
+        let scope_for_preview = scope.clone();
+        let mut item = row().w_full().center_y().gap(7.0).child(
+            SidebarRow::new(name)
+                .height(34.0)
+                .icon(rune_kit::file_icon(name))
+                .on_select(move |s: &mut State, _| {
+                    let (scope, path) = (scope_for_preview.clone(), path_for_preview.clone());
+                    s.request(move |core| {
+                        let project = core.store.project(&scope.project)?;
+                        let diff = git::committed_diff(&project, scope.worktree.as_deref(), &path)?;
+                        Ok(Update {
+                            preview: Some((
+                                format!("committed:{path}"),
+                                path,
+                                diff,
+                                "diff".into(),
+                                true,
+                            )),
+                            ..Update::default()
+                        })
+                    });
+                })
+                .build(k)
+                .grow(1.0)
+                .min_w(0.0),
+        );
+        if !parent.is_empty() {
+            item = item.child(label(parent, 10.5, 440.0, p.quiet).shrink());
+        }
+        item = item.child(el().grow(1.0));
+        if file.additions > 0 {
+            item = item.child(label(format!("+{}", file.additions), 11.0, 540.0, p.green));
+        }
+        if file.deletions > 0 {
+            item = item.child(label(format!("-{}", file.deletions), 11.0, 540.0, p.red));
+        }
+        section = section.child(item.key(format!("git-committed-{}", file.path)));
+    }
+    section
+}
+
+fn tracking_message(status: &git::Status) -> String {
+    match status.upstream.as_deref() {
+        Some(upstream) if status.ahead == 0 && status.behind == 0 => {
+            format!("Nothing ahead of {upstream}")
+        }
+        Some(upstream) if status.ahead > 0 && status.behind > 0 => {
+            format!(
+                "{} ahead · {} behind {upstream}",
+                status.ahead, status.behind
+            )
+        }
+        Some(upstream) if status.ahead > 0 => format!(
+            "{} commit{} ahead of {upstream}",
+            status.ahead,
+            if status.ahead == 1 { "" } else { "s" }
+        ),
+        Some(upstream) => format!(
+            "{} commit{} behind {upstream}",
+            status.behind,
+            if status.behind == 1 { "" } else { "s" }
+        ),
+        None => "No upstream branch".into(),
+    }
+}
+
+fn clean_worktree_summary(status: &git::Status, p: &Palette) -> El {
+    col()
+        .w_full()
+        .gap(6.0)
+        .px(7.0)
+        .py(15.0)
+        .child(label("No changes", 18.0, 560.0, p.ink))
+        .child(label(tracking_message(status), 15.0, 440.0, p.quiet))
+}
+
 #[derive(Clone, Copy)]
 enum GitAction {
     Fetch,
+    Push,
     StageAll,
 }
 
-fn request_git(
-    s: &mut State,
-    operation: impl FnOnce(&mut Workspace) -> Result<Update> + Send + 'static,
-) {
-    if s.git_busy {
-        return;
-    }
-    s.git_busy = true;
-    let sent = s
-        .service
-        .as_ref()
-        .is_some_and(|service| service.send(Request::Run(Box::new(operation))).is_ok());
-    if !sent {
-        s.git_busy = false;
-        s.notice = Some("The local Orbit workspace is unavailable".into());
-    }
+struct GitCounts {
+    staged: usize,
+    unstaged: usize,
+    conflicts: usize,
+    ahead: usize,
 }
 
 fn run_git_action(s: &mut State, action: GitAction) {
     let Some(scope) = s.scope.clone() else {
         return;
     };
-    request_git(s, move |core| {
+    s.request_git(move |core| {
         let project = core.store.project(&scope.project)?;
         match action {
             GitAction::Fetch => git::fetch(&project, scope.worktree.as_deref())?,
+            GitAction::Push => git::push(&project, scope.worktree.as_deref())?,
             GitAction::StageAll => git::stage_all(&project, scope.worktree.as_deref())?,
         }
         core.git(scope)
     });
 }
 
-fn git_action_group(
-    staged_count: usize,
-    unstaged_count: usize,
-    conflict_count: usize,
-    busy: bool,
-    scope: Scope,
-    message: String,
-    k: &Kit,
-) -> El {
-    let committing = staged_count > 0;
+fn git_action_group(counts: GitCounts, busy: bool, scope: Scope, message: String, k: &Kit) -> El {
+    let GitCounts {
+        staged,
+        unstaged,
+        conflicts,
+        ahead,
+    } = counts;
+    let committing = staged > 0;
+    let pushing = !committing && ahead > 0;
     let primary = if committing {
         Button::new(if busy { "Working…" } else { "Commit" })
-            .icon(&icons::CHECKLIST)
             .variant(ButtonVariant::Submit)
             .control_size(ControlSize::Small)
-            .disabled(message.is_empty() || conflict_count > 0 || busy)
+            .disabled(message.is_empty() || conflicts > 0 || busy)
             .on_press(move |s: &mut State, _: &mut Tx| {
                 let scope = scope.clone();
                 let message = message.clone();
-                request_git(s, move |core| {
+                s.request_git(move |core| {
                     let project = core.store.project(&scope.project)?;
                     git::commit(&project, scope.worktree.as_deref(), &message)?;
                     let mut update = core.git(scope)?;
@@ -113,13 +198,29 @@ fn git_action_group(
             .build(k)
             .key("git-commit")
             .grow(1.0)
+    } else if pushing {
+        let push_scope = scope.clone();
+        Button::new(if busy { "Working…" } else { "Push" })
+            .variant(ButtonVariant::Submit)
+            .control_size(ControlSize::Small)
+            .disabled(busy)
+            .on_press(move |s: &mut State, _: &mut Tx| {
+                let scope = push_scope.clone();
+                s.request_git(move |core| {
+                    let project = core.store.project(&scope.project)?;
+                    git::push(&project, scope.worktree.as_deref())?;
+                    core.git(scope)
+                });
+            })
+            .build(k)
+            .key("git-push")
+            .grow(1.0)
     } else {
         Button::new(if busy { "Working…" } else { "Stage All" })
-            .icon(&icons::PLUS)
             .variant(ButtonVariant::Outline)
             .control_size(ControlSize::Small)
-            .disabled(unstaged_count == 0 || conflict_count > 0 || busy)
-            .help(if conflict_count > 0 {
+            .disabled(unstaged == 0 || conflicts > 0 || busy)
+            .help(if conflicts > 0 {
                 "Resolve conflicted files individually before staging all changes"
             } else {
                 "Stage all changed files"
@@ -130,7 +231,7 @@ fn git_action_group(
             .grow(1.0)
     };
     let dropdown = design::icon_control(&icons::CHEVRON_DOWN, "More Git actions")
-        .variant(if committing {
+        .variant(if committing || pushing {
             IconButtonVariant::Submit
         } else {
             IconButtonVariant::Outline
@@ -157,6 +258,9 @@ fn show_git_actions(s: &mut State, tx: &mut Tx) {
         .item(PopupItem::new("refresh", "Refresh changes").symbol("arrow.clockwise"));
     if s.git.as_ref().is_some_and(|status| status.repository) {
         menu = menu.item(PopupItem::new("fetch", "Fetch from remote").symbol("arrow.down"));
+        if s.git.as_ref().is_some_and(|status| status.ahead > 0) {
+            menu = menu.item(PopupItem::new("push", "Push commits").symbol("arrow.up"));
+        }
         if !s
             .git
             .as_ref()
@@ -172,6 +276,7 @@ fn show_git_actions(s: &mut State, tx: &mut Tx) {
         |s: &mut State, picked, _| match picked {
             Some("refresh") => s.refresh_git(),
             Some("fetch") => run_git_action(s, GitAction::Fetch),
+            Some("push") => run_git_action(s, GitAction::Push),
             Some("stage-all") => run_git_action(s, GitAction::StageAll),
             Some("reveal") => {
                 if let Some(path) = s.scope.as_ref().and_then(|scope| {
@@ -224,7 +329,7 @@ fn show_branch_picker(s: &mut State, tx: &mut Tx) {
             if s.git.as_ref().and_then(|status| status.branch.as_deref()) == Some(&branch) {
                 return;
             }
-            request_git(s, move |core| {
+            s.request_git(move |core| {
                 let project = core.store.project(&scope.project)?;
                 git::switch_branch(&project, scope.worktree.as_deref(), &branch)?;
                 core.git(scope)
@@ -319,6 +424,9 @@ pub(in crate::ui) fn git_drawer(s: &State, p: &Palette, k: &Kit) -> El {
                     .py(8.0),
             );
         } else {
+            if status.files.is_empty() {
+                files = files.child(clean_worktree_summary(status, p));
+            }
             if !status.files.is_empty() && conflict_count > 0 {
                 files = files.child(
                     col()
@@ -348,7 +456,7 @@ pub(in crate::ui) fn git_drawer(s: &State, p: &Palette, k: &Kit) -> El {
                         ),
                 );
             }
-            if !status.files.is_empty() {
+            if !status.files.is_empty() || status.ahead > 0 {
                 let scope_commit = scope.clone();
                 let message = s.git_commit_message.text.trim().to_owned();
                 files = files.child(
@@ -369,9 +477,12 @@ pub(in crate::ui) fn git_drawer(s: &State, p: &Palette, k: &Kit) -> El {
                                 .key("git-commit-message"),
                         )
                         .child(git_action_group(
-                            staged_count,
-                            unstaged_count,
-                            conflict_count,
+                            GitCounts {
+                                staged: staged_count,
+                                unstaged: unstaged_count,
+                                conflicts: conflict_count,
+                                ahead: status.ahead,
+                            },
                             s.git_busy,
                             scope_commit,
                             message,
@@ -423,6 +534,8 @@ pub(in crate::ui) fn git_drawer(s: &State, p: &Palette, k: &Kit) -> El {
                 let name = file.path.clone();
                 let conflicted = file.is_conflicted();
                 let includes_unstaged = !staged && file.staged != ' ' && file.staged != '?';
+                let hover_key = format!("{}:{name}", if staged { "staged" } else { "changes" });
+                let is_hovered = s.hovered_git_file.as_deref() == Some(hover_key.as_str());
                 let mark = if staged { file.staged } else { file.unstaged };
                 let ink = match mark {
                     'A' | '?' => p.green,
@@ -430,123 +543,113 @@ pub(in crate::ui) fn git_drawer(s: &State, p: &Palette, k: &Kit) -> El {
                     'M' => p.amber,
                     _ => p.accent,
                 };
-                files = files.child(
-                    row()
-                        .w_full()
-                        .center_y()
-                        .gap(3.0)
-                        .child(
-                            SidebarRow::new(&name)
-                                .height(29.0)
-                                .avatar(
-                                    label(mark.to_string(), 10.5, 700.0, ink)
-                                        .font(rune::TextStyle::new(10.5, 700.0).mono())
-                                        .w(18.0)
-                                        .center(),
-                                )
-                                .on_select(move |s: &mut State, _| {
-                                    let (scope, path) = (scope_view.clone(), path_view.clone());
-                                    s.request(move |core| {
-                                        let project = core.store.project(&scope.project)?;
-                                        let diff = git::diff(
-                                            &project,
-                                            scope.worktree.as_deref(),
-                                            &path,
-                                            staged,
-                                        )?;
-                                        Ok(Update {
-                                            preview: Some((
-                                                format!("diff:{staged}:{path}"),
-                                                path,
-                                                diff,
-                                                "diff".into(),
-                                                true,
-                                            )),
-                                            ..Update::default()
-                                        })
-                                    });
-                                })
-                                .build(k)
-                                .help(name)
-                                .grow(1.0)
-                                .min_w(0.0),
-                        )
-                        .child(
-                            small_action(
-                                k,
-                                if staged { &icons::MINUS } else { &icons::PLUS },
-                                if conflicted {
-                                    "Mark conflict resolved"
-                                } else if staged {
-                                    "Unstage file"
-                                } else {
-                                    "Stage entire file"
-                                },
-                                move |s, _| {
-                                    let (scope, path) = (scope_stage.clone(), path_stage.clone());
-                                    request_git(s, move |core| {
-                                        let project = core.store.project(&scope.project)?;
-                                        git::stage(
-                                            &project,
-                                            scope.worktree.as_deref(),
-                                            &path,
-                                            staged,
-                                        )?;
-                                        core.git(scope)
-                                    });
-                                },
-                            )
-                            .disabled(s.git_busy)
-                            .help(if conflicted {
-                                "Resolve the file contents, then stage it to mark it resolved"
-                            } else if includes_unstaged {
-                                "Stages the entire file, including its current unstaged edits"
+                let hover_key_for_event = hover_key.clone();
+                let mut file_row = row()
+                    .key(format!("git-file-row-{hover_key}"))
+                    .w_full()
+                    .center_y()
+                    .gap(3.0)
+                    .hover_fill(p.hover)
+                    .on_hover_change(move |s: &mut State, hovered, _| {
+                        if hovered {
+                            s.hovered_git_file = Some(hover_key_for_event.clone());
+                        } else if s.hovered_git_file.as_deref()
+                            == Some(hover_key_for_event.as_str())
+                        {
+                            s.hovered_git_file = None;
+                        }
+                    })
+                    .child(
+                        SidebarRow::new(&name)
+                            .height(29.0)
+                            .icon(rune_kit::file_icon(&name))
+                            .on_select(move |s: &mut State, _| {
+                                let (scope, path) = (scope_view.clone(), path_view.clone());
+                                s.request(move |core| {
+                                    let project = core.store.project(&scope.project)?;
+                                    let diff = git::diff(
+                                        &project,
+                                        scope.worktree.as_deref(),
+                                        &path,
+                                        staged,
+                                    )?;
+                                    Ok(Update {
+                                        preview: Some((
+                                            format!("diff:{staged}:{path}"),
+                                            path,
+                                            diff,
+                                            "diff".into(),
+                                            true,
+                                        )),
+                                        ..Update::default()
+                                    })
+                                });
+                            })
+                            .build(k)
+                            .help(name)
+                            .grow(1.0)
+                            .min_w(0.0),
+                    );
+                if is_hovered {
+                    if !staged && !conflicted {
+                        let discard_path = file.path.clone();
+                        file_row = file_row.child(small_action(
+                            k,
+                            &icons::OUTLINE_UNDO,
+                            "Discard file changes",
+                            move |s, _| {
+                                s.dialog = Some(Dialog::new(
+                                    Form::DiscardGitFile(discard_path.clone()),
+                                    &[""],
+                                ));
+                            },
+                        ));
+                    }
+                    file_row = file_row.child(
+                        small_action(
+                            k,
+                            if staged { &icons::MINUS } else { &icons::PLUS },
+                            if conflicted {
+                                "Mark conflict resolved"
                             } else if staged {
-                                "Remove this file from the index"
+                                "Unstage file"
                             } else {
-                                "Stage the entire file"
-                            }),
-                        ),
-                );
+                                "Stage entire file"
+                            },
+                            move |s, _| {
+                                let (scope, path) = (scope_stage.clone(), path_stage.clone());
+                                s.request_git(move |core| {
+                                    let project = core.store.project(&scope.project)?;
+                                    git::stage(&project, scope.worktree.as_deref(), &path, staged)?;
+                                    core.git(scope)
+                                });
+                            },
+                        )
+                        .key(format!("git-stage-{hover_key}"))
+                        .disabled(s.git_busy)
+                        .help(if conflicted {
+                            "Resolve the file contents, then stage it to mark it resolved"
+                        } else if includes_unstaged {
+                            "Stages the entire file, including its current unstaged edits"
+                        } else if staged {
+                            "Remove this file from the index"
+                        } else {
+                            "Stage the entire file"
+                        }),
+                    );
+                } else {
+                    file_row = file_row.child(
+                        label(mark.to_string(), 10.5, 700.0, ink)
+                            .font(rune::TextStyle::new(10.5, 700.0).mono())
+                            .w(18.0)
+                            .center(),
+                    );
+                }
+                files = files.child(file_row);
             }
         }
-        if !status.repository {
-            files = files.child(
-                label("This folder is not a Git checkout.", 12.0, 440.0, p.quiet)
-                    .wrap()
-                    .px(4.0)
-                    .py(12.0),
-            );
-        } else if status.files.is_empty() {
-            let tracking_message = match status.upstream.as_deref() {
-                Some(upstream) if status.ahead == 0 && status.behind == 0 => {
-                    format!("Nothing ahead of {upstream}")
-                }
-                Some(upstream) if status.ahead > 0 && status.behind > 0 => format!(
-                    "{} ahead · {} behind {upstream}",
-                    status.ahead, status.behind
-                ),
-                Some(upstream) if status.ahead > 0 => format!(
-                    "{} commit{} ahead of {upstream}",
-                    status.ahead,
-                    if status.ahead == 1 { "" } else { "s" }
-                ),
-                Some(upstream) => format!(
-                    "{} commit{} behind {upstream}",
-                    status.behind,
-                    if status.behind == 1 { "" } else { "s" }
-                ),
-                None => "No upstream branch".into(),
-            };
-            files = files.child(
-                col()
-                    .w_full()
-                    .gap(6.0)
-                    .px(7.0)
-                    .py(15.0)
-                    .child(label("No changes", 18.0, 560.0, p.ink))
-                    .child(label(tracking_message, 15.0, 440.0, p.quiet)),
-            );
+        if !status.committed_files.is_empty() {
+            files = files.child(committed_files_section(status, scope, p, k));
         }
     } else {
         files = files.child(

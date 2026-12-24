@@ -510,10 +510,16 @@ fn git_checks_worktree_scope_and_operates_on_literal_names() -> Result<()> {
     assert_eq!(git::status(&project, None)?.files[0].staged, 'A');
     git::stage(&project, None, name, true)?;
     assert_eq!(git::status(&project, None)?.files[0].staged, '?');
+    git::discard(&project, None, name)?;
+    assert!(!repo.join(name).exists());
+    fs::write(repo.join(name), "changed\n")?;
     git::stage_all(&project, None)?;
     assert_eq!(git::status(&project, None)?.files[0].staged, 'A');
     assert!(git::commit(&project, None, "  Add literal file  ").is_ok());
     assert!(git::status(&project, None)?.files.is_empty());
+    fs::write(repo.join(name), "unstaged edit\n")?;
+    git::discard(&project, None, name)?;
+    assert_eq!(fs::read_to_string(repo.join(name))?, "changed\n");
     assert!(git::commit(&project, None, "").is_err());
     git_cmd(&repo, &["branch", "feature/sidebar"])?;
     git::switch_branch(&project, None, "feature/sidebar")?;
@@ -535,6 +541,28 @@ fn git_checks_worktree_scope_and_operates_on_literal_names() -> Result<()> {
         ],
     )?;
     git::fetch(&project, None)?;
+    let branch = git::status(&project, None)?
+        .branch
+        .context("test repository has no branch")?;
+    git_cmd(&repo, &["push", "-u", "origin", &branch])?;
+    let committed_name = "committed-only.txt";
+    fs::write(repo.join(committed_name), "pushed through Source Control\n")?;
+    git::stage(&project, None, committed_name, false)?;
+    git::commit(&project, None, "Add committed-only file")?;
+    let ahead_status = git::status(&project, None)?;
+    assert_eq!(ahead_status.ahead, 1);
+    let expected_upstream = format!("origin/{branch}");
+    assert_eq!(
+        ahead_status.upstream.as_deref(),
+        Some(expected_upstream.as_str())
+    );
+    assert_eq!(ahead_status.committed_files.len(), 1);
+    assert_eq!(ahead_status.committed_files[0].path, committed_name);
+    assert!(ahead_status.committed_files[0].additions > 0);
+    git::push(&project, None)?;
+    let pushed_status = git::status(&project, None)?;
+    assert_eq!(pushed_status.ahead, 0);
+    assert!(pushed_status.committed_files.is_empty());
     let path = git::create_worktree(&project, &store.root, "test-tree", "HEAD")?;
     assert_eq!(git::checkout(&project, Some(&path))?, path);
     git::remove_worktree(&project, &path, false)?;

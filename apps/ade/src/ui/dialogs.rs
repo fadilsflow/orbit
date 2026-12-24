@@ -37,6 +37,7 @@ pub(super) enum Form {
     Custom,
     Worktree,
     RemoveWorktree(PathBuf),
+    DiscardGitFile(String),
     Session(String),
     RenameSession(String),
     ArchiveSession(String),
@@ -114,6 +115,7 @@ fn title(form: &Form) -> &str {
         Form::Custom => "Run a command",
         Form::Worktree => "Create worktree",
         Form::RemoveWorktree(_) => "Remove worktree",
+        Form::DiscardGitFile(_) => "Discard file changes?",
         Form::Session(_) => "Session details",
         Form::RenameSession(_) => "Rename session",
         Form::ArchiveSession(_) => "Archive session?",
@@ -156,6 +158,7 @@ pub(super) fn render(s: &State, d: &Dialog, p: &Palette, k: &Kit) -> El {
         Form::Custom => vec![("Command", true)],
         Form::Worktree => vec![("Worktree name", false), ("Base branch or commit", false)],
         Form::RemoveWorktree(_) => vec![("Type discard to include uncommitted changes", false)],
+        Form::DiscardGitFile(_) => vec![("Type discard to confirm", false)],
         Form::Session(_) => vec![
             ("Name", false),
             ("Notes", true),
@@ -280,6 +283,15 @@ pub(super) fn render(s: &State, d: &Dialog, p: &Palette, k: &Kit) -> El {
                     .build(k),
             )
         }
+        Form::DiscardGitFile(path) => {
+            body = body.child(
+                Callout::danger()
+                    .description(format!(
+                        "Discard unstaged changes in {path}. Untracked files will be deleted."
+                    ))
+                    .build(k),
+            )
+        }
         Form::Concurrent(_) => {
             body = body.child(
                 Callout::warning()
@@ -339,6 +351,7 @@ pub(super) fn render(s: &State, d: &Dialog, p: &Palette, k: &Kit) -> El {
             | Form::DeleteTask(_)
             | Form::DeleteWorkflow(_)
             | Form::RemoveWorktree(_)
+            | Form::DiscardGitFile(_)
             | Form::ClearScrollback
     );
     let width = if matches!(d.form, Form::Task(..)) {
@@ -360,6 +373,7 @@ pub(super) fn render(s: &State, d: &Dialog, p: &Palette, k: &Kit) -> El {
         Form::Concurrent(_) | Form::Custom | Form::StartTask(_) => "Run",
         Form::DeleteTask(_) | Form::DeleteWorkflow(_) | Form::DeleteSession(_) => "Delete",
         Form::RemoveWorktree(_) | Form::RemoveProject(_) => "Remove",
+        Form::DiscardGitFile(_) => "Discard",
         Form::ClearScrollback => "Clear",
         _ => "Save",
     };
@@ -480,6 +494,20 @@ fn submit(s: &mut State) {
                         project: scope.project,
                         worktree: None,
                     })
+                });
+            }
+        }
+        Form::DiscardGitFile(path) => {
+            if value(0).trim() != "discard" {
+                s.notice = Some("Type discard to confirm".into());
+                return;
+            }
+            if let Some(scope) = s.scope.clone() {
+                let path = path.clone();
+                s.request_git(move |core| {
+                    let project = core.store.project(&scope.project)?;
+                    git::discard(&project, scope.worktree.as_deref(), &path)?;
+                    core.git(scope)
                 });
             }
         }
