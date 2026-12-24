@@ -2,10 +2,10 @@ mod sessions;
 
 use super::*;
 use crate::domain::Project;
-use design::{divider_h, icon_control, icons, keycaps, small_action};
+use design::{divider_h, icon_control, icons, small_action};
 use rune::{PopupItem, PopupMenu};
+use rune_kit::Collapsible;
 use rune_kit::shell::{Sidebar, SidebarRow, SidebarSection};
-use rune_kit::{Collapsible, KeybindVariant};
 
 pub(super) use sessions::session_row;
 use sessions::sessions_list;
@@ -17,25 +17,13 @@ const SECTIONS: [(View, &str, &rune::Icon); 3] = [
 ];
 const BADGE_PALETTE: [u32; 6] = [0x3b6ea5, 0x7c5295, 0x2e7d6b, 0xa86432, 0x5c6bc0, 0x8f4f63];
 
-pub(in crate::ui) fn sidebar(s: &State, p: &Palette, k: &Kit, inset: rune::ChromeInsets) -> El {
-    let top_header = row()
+pub(in crate::ui) fn sidebar(s: &State, p: &Palette, k: &Kit) -> El {
+    let top_header = el()
         .key("sidebar-titlebar")
         .w_full()
         .h(design::CHROME_HEIGHT)
-        .center_y()
-        .gap(4.0)
-        .pl(inset.leading.max(12.0))
-        .pr(6.0)
         .fill(p.surface)
-        .window_drag()
-        .child(el().grow(1.0))
-        .child(
-            icon_control(&icons::SIDEBAR_ACTIVE, "Hide sidebar (⌘B)")
-                .disabled(s.view == View::Settings)
-                .on_press(|s: &mut State| s.set_sidebar_open(false))
-                .build(k)
-                .key("sidebar-toggle"),
-        );
+        .window_drag();
 
     let mut body = col()
         .key("orbit-sidebar-body")
@@ -83,26 +71,6 @@ pub(in crate::ui) fn sidebar(s: &State, p: &Palette, k: &Kit, inset: rune::Chrom
         body = body.child(section.build(k));
     } else {
         let mut navigation = col().key("sidebar-navigation").w_full().gap(3.0);
-        let mut command = SidebarRow::new("Search commands")
-            .avatar(design::mark(&icons::MAGNIFYING_GLASS, p.quiet))
-            .height(30.0)
-            .on_select(|s: &mut State, _| s.open_palette());
-        if let Some(chord) = s
-            .data
-            .preferences
-            .shortcuts
-            .get("palette")
-            .filter(|key| !key.is_empty())
-        {
-            command = command.trailing(keycaps(k, chord, KeybindVariant::Ghost));
-        }
-        navigation = navigation.child(
-            command
-                .build(k)
-                .key("sidebar-search")
-                .fill(p.input_bg)
-                .mb(4.0),
-        );
         navigation = navigation.child(
             SidebarRow::new("Projects")
                 .avatar(design::mark(&icons::FOLDER, p.faint))
@@ -172,6 +140,7 @@ pub(in crate::ui) fn sidebar(s: &State, p: &Palette, k: &Kit, inset: rune::Chrom
         .w_full()
         .h_full()
         .fill(p.surface)
+        .border_sides([0.0, 1.0, 0.0, 0.0], p.rule)
 }
 
 fn nav_row(
@@ -746,7 +715,7 @@ mod tests {
             assert!(rt.popup_menu().is_some());
             rt.resolve_popup(None)?;
             rt.frame(0.0);
-            click(&mut rt, "sidebar-search");
+            click(&mut rt, "sidebar-command-palette");
             assert!(
                 rt.elements()
                     .iter()
@@ -793,12 +762,36 @@ mod tests {
             rt.frame(1.0 / 60.0);
         };
 
+        let rect = |rt: &Runtime<State>, key: &str| {
+            rt.elements()
+                .into_iter()
+                .find(|item| item.key.as_deref() == Some(key))
+                .unwrap_or_else(|| panic!("Missing control {key}"))
+                .rect
+        };
+        let fixed_keys = ["sidebar-toggle", "sidebar-command-palette"];
+        let fixed_before: Vec<_> = fixed_keys.iter().map(|key| rect(&rt, key)).collect();
+        let back_before = rect(&rt, "sidebar-workspace-back");
+        let forward_before = rect(&rt, "sidebar-workspace-forward");
+        let sidebar_right = rect(&rt, "orbit-sidebar-pane")[0] + rect(&rt, "orbit-sidebar-pane")[2];
+        assert!(forward_before[0] + forward_before[2] <= sidebar_right);
+        assert!(back_before[0] > fixed_before[1][0] + fixed_before[1][2]);
+        assert!(
+            rt.elements()
+                .iter()
+                .all(|item| item.key.as_deref() != Some("new-terminal-tab"))
+        );
+
         assert_eq!(width(&rt, "orbit-sidebar-pane"), 288.0);
         assert_eq!(width(&rt, "orbit-inspector-pane"), 0.0);
 
         click(&mut rt, "sidebar-toggle");
         let sidebar_width = width(&rt, "orbit-sidebar-pane");
         assert!(sidebar_width > 0.0 && sidebar_width < 288.0);
+        let fixed_during: Vec<_> = fixed_keys.iter().map(|key| rect(&rt, key)).collect();
+        assert_eq!(fixed_during, fixed_before);
+        let back_during = rect(&rt, "sidebar-workspace-back");
+        assert!(back_during[0] < back_before[0]);
 
         click(&mut rt, "inspector-Git");
         let inspector_width = width(&rt, "orbit-inspector-pane");

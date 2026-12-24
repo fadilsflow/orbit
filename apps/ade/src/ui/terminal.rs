@@ -50,6 +50,7 @@ fn clip(element: El) -> El {
 /// Terminal tabs rendered directly inside the unified 38px main header (exact Orca layout).
 pub(super) fn header_tabs(s: &State, p: &Palette, k: &Kit) -> El {
     let tabs = s.layout.all_tabs();
+    let has_tabs = !tabs.is_empty() || !s.file_tabs.is_empty();
     let mut strip = row().key("terminal-tabs").h_full().center_y().gap(4.0);
     if !tabs.is_empty() {
         for tab in tabs {
@@ -245,10 +246,12 @@ pub(super) fn header_tabs(s: &State, p: &Palette, k: &Kit) -> El {
         }
     }
     let mut strip = add_file_tabs(strip, s, p, k);
-    strip = strip.child(
-        small_action(k, &icons::PLUS, "New session", |s, _| s.open_new_session())
-            .key("new-terminal-tab"),
-    );
+    if has_tabs {
+        strip = strip.child(
+            small_action(k, &icons::PLUS, "New session", |s, _| s.open_new_session())
+                .key("new-terminal-tab"),
+        );
+    }
     row()
         .key("terminal-tab-bar")
         .role("tablist")
@@ -450,6 +453,7 @@ fn empty_workspace(s: &State, p: &Palette, k: &Kit) -> El {
         .padding(24.0)
         .center()
         .gap(12.0)
+        .fill(p.surface)
         .child(design::brand_logo(52.0))
         .child(label(title, 24.0, 650.0, p.ink));
     if s.ready {

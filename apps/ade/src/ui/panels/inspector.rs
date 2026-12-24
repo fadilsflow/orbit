@@ -14,10 +14,10 @@ pub(in crate::ui) fn activity_rail(s: &State, p: &Palette, k: &Kit) -> El {
         .h_full()
         .gap(3.0)
         .pt(7.0)
-        .pl(2.0)
-        .pr(8.0)
+        .pl(6.0)
+        .pr(3.0)
         .fill(p.surface)
-        .border_sides([0.0, 1.0, 0.0, 0.0], p.rule);
+        .border_sides([0.0, 0.0, 0.0, 1.0], p.rule);
     for (panel, glyph, title) in [
         (InspectorPanel::Explorer, &icons::FOLDER, "Explorer"),
         (InspectorPanel::Git, &icons::BRANCH, "Git changes"),

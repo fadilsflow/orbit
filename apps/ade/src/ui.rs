@@ -993,7 +993,11 @@ fn view(state: &State, cx: &mut Cx<State>) -> El {
         sidebar_pane.set_open(true);
     }
     let sidebar = sidebar_pane.is_open();
+    let sidebar_width = sidebar_pane.width().clamp(220.0, 410.0);
+    let full_screen = cx.is_full_screen();
     let inset = cx.chrome_insets();
+    let header_animate = (!cx.is_reduced_motion() && !sidebar_pane.is_resizing())
+        .then(|| chrome::header_spring(&kit, sidebar_width));
     let mut main = col()
         .key("main-column")
         .grow(1.0)
@@ -1009,8 +1013,8 @@ fn view(state: &State, cx: &mut Cx<State>) -> El {
             &kit,
             inset,
             sidebar,
-            compact,
-            cx.is_full_screen(),
+            full_screen,
+            header_animate,
         ));
     if let Some(notice) = &state.notice {
         let lower = notice.to_ascii_lowercase();
@@ -1043,7 +1047,7 @@ fn view(state: &State, cx: &mut Cx<State>) -> El {
         }
         .key("active-surface"),
     );
-    let sidebar_content = panels::sidebar(state, &palette, &kit, inset);
+    let sidebar_content = panels::sidebar(state, &palette, &kit);
     let shell = SplitView::new(main)
         .key("orbit-shell")
         .pane_keys(
@@ -1086,7 +1090,23 @@ fn view(state: &State, cx: &mut Cx<State>) -> El {
         .h_full()
         .pt(inset.top)
         .fill(palette.surface)
-        .child(shell);
+        .child(shell)
+        .child(chrome::fixed_top_controls(
+            state,
+            &kit,
+            inset,
+            sidebar,
+            full_screen,
+        ))
+        .child(chrome::fixed_nav_controls(
+            state,
+            &kit,
+            inset,
+            sidebar,
+            sidebar_width,
+            full_screen,
+            header_animate,
+        ));
     if let Some(dialog) = &state.dialog {
         root = root.child(dialogs::render(state, dialog, &palette, &kit).key("dialog-overlay"));
     }
