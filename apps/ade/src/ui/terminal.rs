@@ -11,14 +11,20 @@ use crate::{domain::AgentState, layout::Node};
 use design::{divider_v, icon_control, icons, keycaps, mark, provider_glyph, small_action};
 use rune_kit::{Badge, BadgeVariant, KeybindVariant};
 
+use menu::pane_session_menu;
 pub(super) use menu::sidebar_session_menu;
-use menu::{pane_session_menu, session_menu};
 
 const TERMINAL_PADDING: f32 = 12.0;
+static RESTORE_PANE: rune::Icon = rune::Icon {
+    name: "orbit-pane-restore",
+    view: 16.0,
+    body: r#"<path d="M6 4.5H4.5V6M10 4.5H11.5V6M11.5 10V11.5H10M6 11.5H4.5V10" stroke="currentColor" stroke-linecap="square"/>"#,
+};
 
 pub(super) struct Painted {
     style: TextStyle,
     dark: bool,
+    background: Color,
     rows: Vec<(Arc<Vec<vt100::Cell>>, Rc<GridRow>)>,
 }
 
@@ -227,7 +233,7 @@ pub(super) fn header_tabs(s: &State, p: &Palette, k: &Kit) -> El {
         .child(el().key("terminal-tab-spacer").grow(1.0))
 }
 
-pub(super) fn workspace(s: &State, p: &Palette, k: &Kit) -> El {
+pub(super) fn workspace(s: &State, p: &Palette, k: &Kit, reduced_motion: bool) -> El {
     let content = if let Some(id) = &s.maximized {
         pane(s, p, k, id)
     } else if let Some(root) = &s.layout.root {
@@ -236,22 +242,56 @@ pub(super) fn workspace(s: &State, p: &Palette, k: &Kit) -> El {
         empty_workspace(s, p, k)
     }
     .key("terminal-content");
-    let mut body = row()
+    let body = row()
         .key("terminal-body")
         .grow(1.0)
         .min_h(0.0)
         .min_w(0.0)
         .child(content.grow(1.0).min_w(0.0).min_h(0.0));
-    if s.data.preferences.git_open {
-        body = body.child(super::panels::git_drawer(s, p, k).key("git-drawer-slot"));
+    let main = col()
+        .key("terminal-shell-main")
+        .grow(1.0)
+        .min_h(0.0)
+        .min_w(0.0)
+        .w_full()
+        .child(body);
+    let mut git_pane = if s.panes_initialized {
+        s.git_pane
+    } else {
+        PaneState::new(288.0).range(200.0, 500.0).collapsed()
+    };
+    if !s.panes_initialized {
+        git_pane.set_open(s.data.preferences.git_open);
     }
+    let shell = SplitView::new(main)
+        .key("terminal-shell")
+        .pane_keys(
+            "terminal-sidebar-pane",
+            "terminal-main-pane",
+            "git-inspector-pane",
+        )
+        .grip_keys("terminal-sidebar-grip", "git-inspector-grip")
+        .titlebar(false)
+        .window_drag(false)
+        .hide_sidebar_toggle()
+        .flat_main(true)
+        .frame_inset(0.0)
+        .no_background()
+        .reduced_motion(reduced_motion)
+        .inspector(
+            &git_pane,
+            |s: &mut State| &mut s.git_pane,
+            super::panels::git_drawer(s, p, k).key("git-drawer-slot"),
+        )
+        .on_inspector_width_change(|s: &mut State, width| s.git_pane.set_width(width))
+        .build(k);
     col()
         .key("terminal-workspace")
         .grow(1.0)
         .min_h(0.0)
         .min_w(0.0)
         .w_full()
-        .child(body)
+        .child(shell.grow(1.0).min_h(0.0).min_w(0.0))
         .child(status_bar(s, p, k))
 }
 
@@ -574,8 +614,12 @@ fn pane(s: &State, p: &Palette, k: &Kit, id: &str) -> El {
     let title = info.map_or("Terminal", |session| session.title.as_str());
     let failure = info.and_then(|session| session.error.as_deref());
     let selected = s.layout.focus.as_deref() == Some(id);
+    let pane_background = if selected {
+        p.canvas
+    } else {
+        p.canvas.mix(p.surface, 0.45)
+    };
     let focus_id = id.to_owned();
-    let menu_id = id.to_owned();
     let close_id = id.to_owned();
     let activate_id = id.to_owned();
     let provider = info
@@ -590,11 +634,7 @@ fn pane(s: &State, p: &Palette, k: &Kit, id: &str) -> El {
         .px(10.0)
         .gap(5.0)
         .center_y()
-        .fill(if selected { p.canvas } else { p.surface })
-        .border_sides(
-            [if selected { 1.0 } else { 0.0 }, 0.0, 1.0, 0.0],
-            if selected { p.accent_solid } else { p.rule },
-        )
+        .fill(pane_background)
         .on_press(move |s: &mut State, tx: &mut Tx| focus(s, &activate_id, tx))
         .child(provider_mark(
             provider,
@@ -632,14 +672,18 @@ fn pane(s: &State, p: &Palette, k: &Kit, id: &str) -> El {
         }));
     }
     let maximized = s.maximized.is_some();
-    header = header
+    let actions = row()
+        .key(format!("pane-actions-{id}"))
+        .center_y()
+        .gap(4.0)
+        .group_opacity(if selected { 1.0 } else { 0.0 }, 1.0)
         .child(
             small_action(
                 k,
                 if maximized {
-                    &icons::COLLAPSE
+                    &RESTORE_PANE
                 } else {
-                    &icons::EXPAND
+                    &icons::OUTLINE_MAXIMIZE
                 },
                 if maximized {
                     "Restore panes"
@@ -656,15 +700,10 @@ fn pane(s: &State, p: &Palette, k: &Kit, id: &str) -> El {
             )
             .key(format!("pane-maximize-{id}")),
         )
-        .child(small_action(
-            k,
-            &icons::OUTLINE_DOTS,
-            "Session actions",
-            move |s, tx| session_menu(s, &menu_id, tx),
-        ))
         .child(small_action(k, &icons::CLOSE, "Close pane", move |s, _| {
             s.close_pane(close_id.clone())
         }));
+    header = header.hover_group().child(actions);
 
     let tab_zoom = s
         .layout
@@ -691,7 +730,7 @@ fn pane(s: &State, p: &Palette, k: &Kit, id: &str) -> El {
     }
     let mut inner = el().size(0.0, 0.0);
     if let Some(frame) = s.frames.get(id) {
-        let rows = paint_rows(s, id, frame, p, style);
+        let rows = paint_rows(s, id, frame, p, style, pane_background);
         inner = grid(frame.cols, width, height, rows);
         if selected
             && running
@@ -721,7 +760,7 @@ fn pane(s: &State, p: &Palette, k: &Kit, id: &str) -> El {
         .focusable(true)
         .role("terminal")
         .label(format!("{title} terminal"))
-        .fill(p.canvas)
+        .fill(pane_background)
         .cursor(rune::Cursor::Text)
         .on_key(move |s: &mut State, event, tx| key(s, &input_id, event, tx))
         .on_paste(move |s: &mut State, text, _| paste(s, &paste_id, text))
@@ -838,16 +877,19 @@ fn paint_rows(
     frame: &Frame,
     p: &Palette,
     style: TextStyle,
+    background: Color,
 ) -> Vec<Rc<GridRow>> {
     let mut all = s.painted.borrow_mut();
     let cache = all.entry(id.into()).or_insert_with(|| Painted {
         style,
         dark: p.dark,
+        background,
         rows: Vec::new(),
     });
-    if cache.style != style || cache.dark != p.dark {
+    if cache.style != style || cache.dark != p.dark || cache.background != background {
         cache.style = style;
         cache.dark = p.dark;
+        cache.background = background;
         cache.rows.clear();
     }
     let selection = s.selection.as_ref().filter(|selection| selection.id == id);
@@ -861,9 +903,9 @@ fn paint_rows(
             .get(index)
             .filter(|(old, _)| Arc::ptr_eq(old, cells))
             .map(|(_, row)| row.clone());
-        let base = cached.unwrap_or_else(|| Rc::new(paint_row(cells, p, style, None)));
+        let base = cached.unwrap_or_else(|| Rc::new(paint_row(cells, p, style, None, background)));
         painted.push(if range.is_some() {
-            Rc::new(paint_row(cells, p, style, range))
+            Rc::new(paint_row(cells, p, style, range, background))
         } else {
             base.clone()
         });
@@ -893,6 +935,7 @@ fn paint_row(
     p: &Palette,
     style: TextStyle,
     selection: Option<(u16, u16)>,
+    base_background: Color,
 ) -> GridRow {
     let narrow: String = cells
         .iter()
@@ -918,7 +961,7 @@ fn paint_row(
             }
         }
         let mut fg = ansi(cell.fgcolor(), p.ink, p.dark);
-        let mut bg = ansi(cell.bgcolor(), p.canvas, p.dark);
+        let mut bg = ansi(cell.bgcolor(), base_background, p.dark);
         if cell.inverse() {
             std::mem::swap(&mut fg, &mut bg);
         }
@@ -932,7 +975,7 @@ fn paint_row(
         match background {
             Some((start, _, color)) if color == bg => background = Some((start, col + 1, color)),
             Some((start, end, color)) => {
-                if color != p.canvas {
+                if color != base_background {
                     line = line.fill(start, end, color);
                 }
                 background = Some((col, col + 1, bg));
@@ -969,7 +1012,7 @@ fn paint_row(
         }
     }
     if let Some((start, end, color)) = background
-        && color != p.canvas
+        && color != base_background
     {
         line = line.fill(start, end, color);
     }
@@ -1004,6 +1047,141 @@ fn block_geometry(value: &str) -> Option<[f32; 4]> {
         '▕' => [0.875, 0.0, 1.0, 1.0],
         _ => return None,
     })
+}
+
+#[cfg(all(test, feature = "diagnostics"))]
+mod pane_action_tests {
+    use super::*;
+    use crate::{
+        domain::Session,
+        layout::{Layout, Node},
+        workspace::Data,
+    };
+    use rune::{Env, Runtime};
+    use std::path::PathBuf;
+
+    fn state(selected: bool) -> State {
+        let id = "shell";
+        State {
+            data: Data {
+                sessions: vec![Session {
+                    id: id.into(),
+                    project_id: "project".into(),
+                    title: "Shell".into(),
+                    preset: "shell".into(),
+                    command: None,
+                    cwd: PathBuf::from("/repo"),
+                    worktree: None,
+                    status: "running".into(),
+                    exit_code: None,
+                    task_id: None,
+                    native_id: None,
+                    native_provider: None,
+                    is_agent_session: false,
+                    archived: false,
+                    pinned: false,
+                    unread: false,
+                    notes: String::new(),
+                    next_action: String::new(),
+                    error: None,
+                    last_used: String::new(),
+                    last_cwd: None,
+                    resume_pending: false,
+                }],
+                ..Data::default()
+            },
+            layout: Layout {
+                root: Some(Node::Pane {
+                    pane_id: "pane".into(),
+                    session_id: id.into(),
+                }),
+                focus: selected.then(|| id.into()),
+                ..Layout::default()
+            },
+            sidebar_pane: rune_kit::shell::PaneState::new(288.0)
+                .range(220.0, 410.0)
+                .collapsed(),
+            git_pane: rune_kit::shell::PaneState::new(288.0)
+                .range(200.0, 500.0)
+                .collapsed(),
+            panes_initialized: true,
+            ..State::default()
+        }
+    }
+
+    fn view(s: &State, _: &mut rune::Cx<State>) -> El {
+        let palette = Palette::new(true);
+        let kit = palette.kit();
+        pane(s, &palette, &kit, "shell")
+    }
+
+    fn appearance(rt: &Runtime<State>, key: &str) -> (Option<Color>, Option<Color>) {
+        let elements = rt.elements();
+        let item = elements
+            .iter()
+            .find(|item| item.key.as_deref() == Some(key))
+            .unwrap_or_else(|| panic!("Missing pane element {key}"));
+        (item.effective_fill, item.border_color)
+    }
+
+    fn opacity(rt: &Runtime<State>, key: &str) -> f32 {
+        let elements = rt.elements();
+        elements
+            .iter()
+            .find(|item| item.key.as_deref() == Some(key))
+            .unwrap_or_else(|| {
+                panic!(
+                    "Missing pane action group {key}; elements: {:?}",
+                    elements
+                        .iter()
+                        .filter_map(|item| item.key.as_deref())
+                        .collect::<Vec<_>>()
+                )
+            })
+            .opacity
+    }
+
+    #[test]
+    fn pane_actions_show_for_active_or_hovered_header_only() {
+        let mut rt = Runtime::new(state(false), view, (1000.0, 700.0), Env::new(true, 1.0));
+        rt.frame(0.0);
+        assert!(opacity(&rt, "pane-actions-shell") < 0.1);
+        assert!(!rt.elements().iter().any(|item| {
+            item.label.as_deref() == Some("Session actions")
+                || item.accessible_name.as_deref() == Some("Session actions")
+        }));
+        let inactive_header = appearance(&rt, "pane-header-shell");
+        let inactive_terminal = appearance(&rt, "terminal-shell");
+        assert_eq!(inactive_header.0, inactive_terminal.0);
+        assert_eq!(inactive_header.1, None);
+
+        let header = rt
+            .elements()
+            .into_iter()
+            .find(|item| item.key.as_deref() == Some("pane-header-shell"))
+            .expect("pane header");
+        rt.pointer_move(header.rect[0] + 80.0, header.rect[1] + header.rect[3] / 2.0);
+        rt.frame(0.2);
+        assert!(opacity(&rt, "pane-actions-shell") > 0.9);
+
+        let terminal = rt
+            .elements()
+            .into_iter()
+            .find(|item| item.key.as_deref() == Some("terminal-shell"))
+            .expect("terminal body");
+        rt.pointer_move(terminal.rect[0] + 80.0, terminal.rect[1] + 100.0);
+        rt.frame(0.2);
+        assert!(opacity(&rt, "pane-actions-shell") < 0.1);
+
+        let mut active = Runtime::new(state(true), view, (1000.0, 700.0), Env::new(true, 1.0));
+        active.frame(0.0);
+        assert!(opacity(&active, "pane-actions-shell") > 0.9);
+        let active_header = appearance(&active, "pane-header-shell");
+        let active_terminal = appearance(&active, "terminal-shell");
+        assert_eq!(active_header.0, active_terminal.0);
+        assert_ne!(active_header.0, inactive_header.0);
+        assert_eq!(active_header.1, None);
+    }
 }
 
 fn ansi(color: vt100::Color, default: Color, dark: bool) -> Color {

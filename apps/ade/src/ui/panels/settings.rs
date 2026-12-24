@@ -412,10 +412,11 @@ fn shortcut_name(action: &str) -> &str {
         "zoomOut" => "Zoom out",
         "zoomReset" => "Reset zoom",
         "sidebar" => "Toggle sidebar",
-        "git" => "Git Changes",
+        "git" => "Toggle right sidebar",
         "settings" => "Settings",
         "search" => "Find in terminal",
         "maximize" => "Maximize pane",
+        "fullscreen" => "Toggle full screen",
         "palette" => "Command palette",
         _ => action,
     }

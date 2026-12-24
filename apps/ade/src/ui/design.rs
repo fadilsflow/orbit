@@ -7,6 +7,12 @@ use rune_kit::{
 /// Single unified titlebar/tabbar band height matching Orca's compact desktop chrome.
 pub(super) const CHROME_HEIGHT: f32 = 38.0;
 
+pub(super) static PIN: rune::Icon = rune::Icon {
+    name: "orbit-pin",
+    view: 16.0,
+    body: r#"<path d="M6 2.5H10L9 4.5V7L11.5 9.5V10.5H4.5V9.5L7 7V4.5L6 2.5Z" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"/><path d="M8 10.5V14.5" stroke="currentColor" stroke-linecap="round"/>"#,
+};
+
 pub(super) struct Palette {
     pub dark: bool,
     pub canvas: Color,

@@ -166,7 +166,7 @@ pub const PRESETS: [(&str, &str); 6] = [
     ("custom", "Custom"),
 ];
 
-pub const SHORTCUTS: [(&str, &str); 30] = [
+pub const SHORTCUTS: [(&str, &str); 31] = [
     ("palette", "Mod+K"),
     ("newSession", "Mod+T"),
     ("search", "Mod+F"),
@@ -175,6 +175,7 @@ pub const SHORTCUTS: [(&str, &str); 30] = [
     ("nextPane", "Mod+]"),
     ("previousPane", "Mod+["),
     ("maximize", "Mod+Shift+Enter"),
+    ("fullscreen", "Mod+Shift+F"),
     ("closePane", "Mod+W"),
     ("nextTab", "Mod+Shift+]"),
     ("previousTab", "Mod+Shift+["),
@@ -195,7 +196,7 @@ pub const SHORTCUTS: [(&str, &str); 30] = [
     ("zoomOut", "Mod+-"),
     ("zoomReset", "Mod+0"),
     ("sidebar", "Mod+B"),
-    ("git", "Mod+Shift+G"),
+    ("git", "Mod+L"),
     ("settings", "Mod+,"),
 ];
 
@@ -212,6 +213,7 @@ pub struct Preferences {
     pub sidebar_group_by_project: bool,
     pub sidebar_project_filter: Option<String>,
     pub sidebar_active_only: bool,
+    pub sidebar_sessions_collapsed: bool,
     pub sidebar_expanded_projects: BTreeMap<String, bool>,
     pub git_open: bool,
     pub active_project_id: Option<String>,
@@ -236,6 +238,7 @@ impl Default for Preferences {
             sidebar_group_by_project: false,
             sidebar_project_filter: None,
             sidebar_active_only: false,
+            sidebar_sessions_collapsed: false,
             sidebar_expanded_projects: BTreeMap::new(),
             git_open: false,
             active_project_id: None,

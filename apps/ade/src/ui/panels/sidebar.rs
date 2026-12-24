@@ -3,9 +3,9 @@ mod sessions;
 use super::*;
 use crate::domain::Project;
 use design::{divider_h, icon_control, icons, keycaps, small_action};
-use rune::{Phase, PopupItem, PopupMenu};
-use rune_kit::KeybindVariant;
-use rune_kit::shell::{SidebarRow, SidebarSection};
+use rune::{PopupItem, PopupMenu};
+use rune_kit::shell::{Sidebar, SidebarRow, SidebarSection};
+use rune_kit::{Collapsible, KeybindVariant};
 
 pub(super) use sessions::session_row;
 use sessions::sessions_list;
@@ -17,16 +17,9 @@ const SECTIONS: [(View, &str, &rune::Icon); 3] = [
 ];
 const BADGE_PALETTE: [u32; 6] = [0x3b6ea5, 0x7c5295, 0x2e7d6b, 0xa86432, 0x5c6bc0, 0x8f4f63];
 
-pub(in crate::ui) fn sidebar(
-    s: &State,
-    p: &Palette,
-    k: &Kit,
-    inset: rune::ChromeInsets,
-    max_width: f32,
-) -> El {
-    let width = s.data.preferences.sidebar_width.clamp(220.0, max_width);
+pub(in crate::ui) fn sidebar(s: &State, p: &Palette, k: &Kit, inset: rune::ChromeInsets) -> El {
     let top_header = row()
-        .key("sidebar-header")
+        .key("sidebar-titlebar")
         .w_full()
         .h(design::CHROME_HEIGHT)
         .center_y()
@@ -39,17 +32,17 @@ pub(in crate::ui) fn sidebar(
         .child(
             icon_control(&icons::SIDEBAR_ACTIVE, "Hide sidebar (⌘B)")
                 .disabled(s.view == View::Settings)
-                .on_press(|s: &mut State| s.preferences(|prefs| prefs.sidebar_collapsed = true))
+                .on_press(|s: &mut State| s.set_sidebar_open(false))
                 .build(k)
                 .key("sidebar-toggle"),
         );
 
     let mut body = col()
-        .key("sidebar-body")
+        .key("orbit-sidebar-body")
         .grow(1.0)
         .min_h(0.0)
         .w_full()
-        .gap(3.0)
+        .gap(0.0)
         .px(8.0)
         .pb(6.0)
         .pt(2.0);
@@ -89,6 +82,7 @@ pub(in crate::ui) fn sidebar(
         }
         body = body.child(section.build(k));
     } else {
+        let mut navigation = col().key("sidebar-navigation").w_full().gap(3.0);
         let mut command = SidebarRow::new("Search commands")
             .avatar(design::mark(&icons::MAGNIFYING_GLASS, p.quiet))
             .height(30.0)
@@ -102,14 +96,14 @@ pub(in crate::ui) fn sidebar(
         {
             command = command.trailing(keycaps(k, chord, KeybindVariant::Ghost));
         }
-        body = body.child(
+        navigation = navigation.child(
             command
                 .build(k)
                 .key("sidebar-search")
                 .fill(p.input_bg)
                 .mb(4.0),
         );
-        body = body.child(
+        navigation = navigation.child(
             SidebarRow::new("Projects")
                 .avatar(design::mark(&icons::FOLDER, p.faint))
                 .height(28.0)
@@ -122,12 +116,12 @@ pub(in crate::ui) fn sidebar(
         for (view, name, icon) in SECTIONS {
             let active = s.view == view;
             let mark = design::mark(icon, if active { p.ink_bright } else { p.faint });
-            body = body.child(
+            navigation = navigation.child(
                 nav_row(p, k, name, mark, active, move |s, _| s.set_view(view))
                     .key(format!("nav-{view:?}")),
             );
         }
-        body = body.child(
+        navigation = navigation.child(
             nav_row(
                 p,
                 k,
@@ -139,12 +133,12 @@ pub(in crate::ui) fn sidebar(
             .key("nav-new-session"),
         );
         body = body
-            .child(divider_h(k).key("sidebar-nav-divider").my(4.0))
-            .child(scroll("sessions-scroll", sessions_list(s, p, k)));
+            .child(navigation)
+            .child(scroll("sessions-scroll", sessions_list(s, p, k)).pt(20.0));
     }
 
     let mut footer = row()
-        .key("sidebar-footer")
+        .key("orbit-sidebar-footer")
         .w_full()
         .h(34.0)
         .center_y()
@@ -167,46 +161,17 @@ pub(in crate::ui) fn sidebar(
         );
     }
 
-    let left = col()
-        .key("sidebar")
-        .w(width)
+    Sidebar::new()
+        .label("Orbit navigation")
+        .inset(0.0)
+        .header(top_header)
+        .body(body)
+        .footer(footer)
+        .build(k)
+        .key("sidebar-content")
+        .w_full()
         .h_full()
-        .min_w(200.0)
         .fill(p.surface)
-        .child(top_header)
-        .child(body)
-        .child(footer);
-
-    let divider = el()
-        .key("sidebar-resize")
-        .w(3.0)
-        .h_full()
-        .center()
-        .cursor(rune::Cursor::ResizeEw)
-        .role("separator")
-        .label("Resize sidebar")
-        .hover_fill(p.accent_solid.alpha(0.6))
-        .child(el().w(1.0).h_full().fill(p.rule).a11y_hidden())
-        .on_drag(move |s: &mut State, drag, _| match drag.phase {
-            Phase::Down => drag.data = width,
-            Phase::Move => {
-                s.data.preferences.sidebar_width = (drag.data + drag.dx).clamp(220.0, max_width)
-            }
-            Phase::Up => {
-                let width = if drag.cancelled() {
-                    drag.data
-                } else {
-                    (drag.data + drag.dx).clamp(220.0, max_width)
-                };
-                s.data.preferences.sidebar_width = width;
-                s.preferences(move |prefs| prefs.sidebar_width = width);
-            }
-        });
-    row()
-        .key("sidebar-shell")
-        .h_full()
-        .child(left)
-        .child(divider)
 }
 
 fn nav_row(
@@ -277,7 +242,7 @@ fn projects_menu(s: &mut State, tx: &mut Tx) {
     );
 }
 
-fn project_group(s: &State, project: &Project, p: &Palette, k: &Kit) -> El {
+fn project_group(s: &State, project: &Project, rows: Vec<El>, p: &Palette, k: &Kit) -> El {
     let id = project.id.clone();
     let context = project.clone();
     let expanded = s
@@ -291,31 +256,95 @@ fn project_group(s: &State, project: &Project, p: &Palette, k: &Kit) -> El {
         .scope
         .as_ref()
         .is_some_and(|scope| scope.project == project.id);
-    SidebarRow::new(&project.name)
-        .avatar(project_avatar(s, project, p))
-        .height(29.0)
-        .title_style(rune::TextStyle::new(
-            12.5,
-            if current { 620.0 } else { 500.0 },
-        ))
-        .trailing(design::mark(
-            if expanded {
-                &icons::CHEVRON_DOWN
-            } else {
-                &icons::CHEVRON_RIGHT
-            },
-            p.quiet,
-        ))
-        .on_select(move |s: &mut State, _| {
-            let id = id.clone();
-            s.preferences(move |prefs| {
-                let expanded = prefs.sidebar_expanded_projects.entry(id).or_insert(true);
-                *expanded = !*expanded;
-            });
+    let name = project.name.clone();
+    let weight = if current { 620.0 } else { 500.0 };
+    let ink = if current { p.ink_bright } else { p.quiet };
+    let avatar = project_avatar(s, project, p);
+    let chevron = if expanded {
+        &icons::CHEVRON_DOWN
+    } else {
+        &icons::CHEVRON_RIGHT
+    };
+    let chevron_ink = p.faint;
+    let menu_project = project.clone();
+    let menu_anchor = format!("project-actions-{}", project.id);
+    let menu_key = menu_anchor.clone();
+    let menu_action = icon_control(&icons::OUTLINE_DOTS, "Project actions")
+        .variant(rune_kit::IconButtonVariant::Ghost)
+        .side(24.0)
+        .on_press(move |_: &mut State, tx: &mut Tx| {
+            project_menu(&menu_project, menu_key.as_str(), tx)
         })
         .build(k)
+        .key(menu_anchor)
+        .group_opacity(0.0, 1.0);
+    let new_project = project.id.clone();
+    let plus_anchor = format!("project-new-session-{}", project.id);
+    let plus = icon_control(&icons::PLUS, "New session in project")
+        .variant(rune_kit::IconButtonVariant::Ghost)
+        .side(24.0)
+        .on_press(move |s: &mut State| new_project_session(s, &new_project))
+        .build(k)
+        .key(plus_anchor)
+        .group_opacity(0.0, 1.0);
+    let actions = row().center_y().gap(2.0).child(menu_action).child(plus);
+    let mut group = Collapsible::new(project.name.clone(), expanded)
         .key(format!("project-group-{}", project.id))
+        .arrow_end()
+        .arrow_color(Color::TRANSPARENT)
+        .trailing(actions)
+        .title_with(move |mut font, _| {
+            font.weight = weight;
+            row()
+                .w_full()
+                .center_y()
+                .gap(8.0)
+                .child(avatar)
+                .child(
+                    text(name)
+                        .font(font)
+                        .color(ink)
+                        .truncate()
+                        .grow(1.0)
+                        .min_w(0.0),
+                )
+                .child(design::mark(chevron, chevron_ink).group_opacity(0.0, 1.0))
+        })
+        .on_toggle_tx(move |s: &mut State, _| {
+            let expanded = {
+                let expanded = s
+                    .data
+                    .preferences
+                    .sidebar_expanded_projects
+                    .entry(id.clone())
+                    .or_insert(true);
+                *expanded = !*expanded;
+                *expanded
+            };
+            let id = id.clone();
+            s.preferences(move |prefs| {
+                prefs.sidebar_expanded_projects.insert(id, expanded);
+            });
+        });
+    for child in rows {
+        group = group.child(child);
+    }
+    group
+        .build(k)
+        .px(8.0)
+        .hover_group()
         .on_secondary_press(move |_: &mut State, point, tx| project_menu(&context, point, tx))
+}
+
+fn new_project_session(s: &mut State, project: &str) {
+    s.set_view(View::Terminal);
+    let scope = Scope {
+        project: project.to_owned(),
+        worktree: None,
+    };
+    s.scope = Some(scope.clone());
+    s.select(scope);
+    s.open_new_session();
 }
 
 fn project_avatar(s: &State, project: &Project, p: &Palette) -> El {
@@ -540,6 +569,9 @@ mod tests {
                 ],
             )?;
         }
+        store
+            .db
+            .execute("UPDATE terminal_sessions SET pinned=1 WHERE id='agent'", [])?;
 
         for (size, theme, grouped) in [
             ((1310.0, 820.0), "dark", false),
@@ -561,7 +593,12 @@ mod tests {
             };
             let mut rt = Runtime::new(state, crate::ui::view, size, Env::new(theme == "dark", 1.0));
             rt.frame(0.0);
-            let center = |rt: &Runtime<State>, key| {
+            assert!(
+                rt.elements().iter().any(|item| {
+                    !item.exiting && item.key.as_deref() == Some("session-pin-agent")
+                })
+            );
+            let center = |rt: &Runtime<State>, key: &str| {
                 let [x, y, w, h] = rt
                     .elements()
                     .into_iter()
@@ -570,12 +607,130 @@ mod tests {
                     .rect;
                 (x + w / 2.0, y + h / 2.0)
             };
-            let click = |rt: &mut Runtime<State>, key| {
+            let click = |rt: &mut Runtime<State>, key: &str| {
                 let (x, y) = center(rt, key);
                 rt.pointer_down(x, y);
                 rt.pointer_up(x, y);
                 rt.frame(0.0);
             };
+            let rect = |rt: &Runtime<State>, key: &str| {
+                rt.elements()
+                    .into_iter()
+                    .find(|item| item.key.as_deref() == Some(key))
+                    .unwrap_or_else(|| panic!("Missing sidebar element {key}"))
+                    .rect
+            };
+            let new_session = rect(&rt, "nav-new-session");
+            let section_header = rect(&rt, "session-list-trigger");
+            let section_gap = section_header[1] - (new_session[1] + new_session[3]);
+            assert!((section_gap - 20.0).abs() < 1.0);
+            if !grouped {
+                assert_eq!(rect(&rt, "session-agent")[3], 30.0);
+                let project_icon = rect(&rt, "session-project-icon-agent");
+                let agent_icon = rect(&rt, "session-agent-icon-agent");
+                assert_eq!(project_icon[2], 16.0);
+                assert_eq!(agent_icon[2], 16.0);
+                assert_eq!(agent_icon[0] - project_icon[0], 16.0);
+                assert_eq!(
+                    rt.elements()
+                        .into_iter()
+                        .find(|item| item.key.as_deref() == Some("session-icons-agent"))
+                        .map(|item| item.rect[2]),
+                    Some(34.0)
+                );
+            }
+            let filters = rt
+                .elements()
+                .into_iter()
+                .find(|item| item.key.as_deref() == Some("session-filters"))
+                .expect("session filter button");
+            assert!(
+                filters.effective_fill.is_none()
+                    || filters.effective_fill == Some(rune::Color::TRANSPARENT)
+            );
+            assert!(
+                rt.elements()
+                    .iter()
+                    .all(|item| { item.key.as_deref() != Some("sidebar-nav-divider") })
+            );
+            assert!(
+                rt.elements()
+                    .iter()
+                    .find(|item| item.key.as_deref() == Some("session-filters"))
+                    .is_some_and(|item| item.opacity < 0.1)
+            );
+            let section_trigger = "session-list-trigger";
+            let (header_x, header_y) = center(&rt, section_trigger);
+            rt.pointer_move(header_x, header_y);
+            rt.frame(0.2);
+            assert!(
+                rt.elements()
+                    .iter()
+                    .find(|item| item.key.as_deref() == Some("session-filters"))
+                    .is_some_and(|item| item.opacity > 0.9)
+            );
+            let (outside_x, outside_y) = center(&rt, "nav-projects");
+            rt.pointer_move(outside_x, outside_y);
+            rt.frame(0.2);
+            assert!(
+                rt.elements()
+                    .iter()
+                    .find(|item| item.key.as_deref() == Some("session-filters"))
+                    .is_some_and(|item| item.opacity < 0.1)
+            );
+            click(&mut rt, section_trigger);
+            assert!(rt.state.data.preferences.sidebar_sessions_collapsed);
+            for _ in 0..30 {
+                rt.frame(1.0 / 60.0);
+            }
+            assert!(
+                !rt.elements()
+                    .iter()
+                    .any(|item| { !item.exiting && item.key.as_deref() == Some("session-agent") })
+            );
+            click(&mut rt, section_trigger);
+            for _ in 0..30 {
+                rt.frame(1.0 / 60.0);
+            }
+            assert!(!rt.state.data.preferences.sidebar_sessions_collapsed);
+            if grouped {
+                let group_key = format!("project-group-{project}");
+                let trigger_key = format!("{group_key}-trigger");
+                let group_height = |rt: &Runtime<State>| {
+                    rt.elements()
+                        .into_iter()
+                        .find(|item| item.key.as_deref() == Some(group_key.as_str()))
+                        .expect("project group")
+                };
+                let expanded_height = group_height(&rt).rect[3];
+                click(&mut rt, &trigger_key);
+                rt.frame(1.0 / 60.0);
+                let closing = group_height(&rt);
+                assert_eq!(
+                    rt.state
+                        .data
+                        .preferences
+                        .sidebar_expanded_projects
+                        .get(&project),
+                    Some(&false)
+                );
+                assert!(closing.rect[3] < expanded_height && closing.rect[3] > closing.target[3]);
+                for _ in 0..30 {
+                    rt.frame(1.0 / 60.0);
+                }
+                click(&mut rt, &trigger_key);
+                for _ in 0..30 {
+                    rt.frame(1.0 / 60.0);
+                }
+                assert_eq!(
+                    rt.state
+                        .data
+                        .preferences
+                        .sidebar_expanded_projects
+                        .get(&project),
+                    Some(&true)
+                );
+            }
 
             assert!(
                 !rt.elements()
@@ -639,5 +794,51 @@ mod tests {
             );
         }
         store.shutdown()
+    }
+
+    #[test]
+    fn rune_split_sidebar_close_and_git_inspector_open_animate() {
+        let state = State {
+            sidebar_pane: rune_kit::shell::PaneState::new(288.0).range(220.0, 410.0),
+            git_pane: rune_kit::shell::PaneState::new(288.0)
+                .range(200.0, 500.0)
+                .collapsed(),
+            panes_initialized: true,
+            ..State::default()
+        };
+        let mut rt = Runtime::new(state, crate::ui::view, (1310.0, 820.0), Env::new(true, 1.0));
+        rt.frame(0.0);
+        let width = |rt: &Runtime<State>, key: &str| {
+            rt.elements()
+                .into_iter()
+                .find(|item| item.key.as_deref() == Some(key))
+                .unwrap_or_else(|| panic!("Missing Rune pane {key}"))
+                .rect[2]
+        };
+        let click = |rt: &mut Runtime<State>, key: &str| {
+            let item = rt
+                .elements()
+                .into_iter()
+                .find(|item| item.key.as_deref() == Some(key))
+                .unwrap_or_else(|| panic!("Missing control {key}"));
+            let (x, y) = (
+                item.rect[0] + item.rect[2] / 2.0,
+                item.rect[1] + item.rect[3] / 2.0,
+            );
+            rt.pointer_down(x, y);
+            rt.pointer_up(x, y);
+            rt.frame(1.0 / 60.0);
+        };
+
+        assert_eq!(width(&rt, "orbit-sidebar-pane"), 288.0);
+        assert_eq!(width(&rt, "git-inspector-pane"), 0.0);
+
+        click(&mut rt, "sidebar-toggle");
+        let sidebar_width = width(&rt, "orbit-sidebar-pane");
+        assert!(sidebar_width > 0.0 && sidebar_width < 288.0);
+
+        click(&mut rt, "git-toggle");
+        let inspector_width = width(&rt, "git-inspector-pane");
+        assert!(inspector_width > 0.0 && inspector_width < 288.0);
     }
 }

@@ -16,7 +16,10 @@ use anyhow::Result;
 use rune::{
     App, AppHandle, AppSpec, Color, Cx, El, Key, KeyEvent, TextEdit, Tx, col, el, row, text,
 };
-use rune_kit::{Button, ButtonVariant, Kit};
+use rune_kit::{
+    Button, ButtonVariant, Kit,
+    shell::{PaneState, SplitView},
+};
 
 use crate::{
     domain::{PRESETS, Preferences},
@@ -53,6 +56,9 @@ struct State {
     avatars: HashMap<String, avatar::Avatar>,
     avatar_cache: Option<rune::ImageCache>,
     split_extent: HashMap<String, f32>,
+    sidebar_pane: PaneState,
+    git_pane: PaneState,
+    panes_initialized: bool,
 
     data: Data,
     scope: Option<Scope>,
@@ -94,11 +100,27 @@ struct State {
 impl State {
     fn apply(&mut self, update: Update, automatic: bool, tx: &mut Tx) {
         if let Some(data) = update.data {
-            let old = self.data.preferences.theme.clone();
+            let old_theme = self.data.preferences.theme.clone();
+            let old_preferences = self.data.preferences.clone();
+            let preferences = &data.preferences;
+            if !self.panes_initialized {
+                self.sidebar_pane = PaneState::new(preferences.sidebar_width).range(220.0, 410.0);
+                self.git_pane = PaneState::new(288.0).range(200.0, 500.0).collapsed();
+                self.panes_initialized = true;
+            }
+            if old_preferences.sidebar_collapsed != preferences.sidebar_collapsed {
+                self.sidebar_pane.set_open(!preferences.sidebar_collapsed);
+            }
+            if old_preferences.sidebar_width != preferences.sidebar_width {
+                self.sidebar_pane.set_width(preferences.sidebar_width);
+            }
+            if old_preferences.git_open != preferences.git_open {
+                self.git_pane.set_open(preferences.git_open);
+            }
             self.data = data;
             self.ready = true;
             avatar::refresh(self);
-            if old != self.data.preferences.theme {
+            if old_theme != self.data.preferences.theme {
                 tx.set_color_scheme(color_scheme(&self.data.preferences.theme));
             }
         }
@@ -252,6 +274,41 @@ impl State {
             mutate(&mut preferences);
             core.store.save_preferences(&preferences)
         });
+    }
+
+    fn sidebar_is_open(&self) -> bool {
+        if self.panes_initialized {
+            self.sidebar_pane.is_open()
+        } else {
+            !self.data.preferences.sidebar_collapsed
+        }
+    }
+
+    fn git_is_open(&self) -> bool {
+        if self.panes_initialized {
+            self.git_pane.is_open()
+        } else {
+            self.data.preferences.git_open
+        }
+    }
+
+    fn set_sidebar_open(&mut self, open: bool) {
+        self.sidebar_pane.set_open(open);
+        self.data.preferences.sidebar_collapsed = !open;
+        self.preferences(move |prefs| prefs.sidebar_collapsed = !open);
+    }
+
+    fn set_sidebar_width(&mut self, width: f32) {
+        let width = width.round().clamp(220.0, 410.0);
+        self.sidebar_pane.set_width(width);
+        self.data.preferences.sidebar_width = width;
+        self.preferences(move |prefs| prefs.sidebar_width = width);
+    }
+
+    fn set_git_open(&mut self, open: bool) {
+        self.git_pane.set_open(open);
+        self.data.preferences.git_open = open;
+        self.preferences(move |prefs| prefs.git_open = open);
     }
 
     fn save_layout(&mut self) {
@@ -594,6 +651,8 @@ pub fn run(root: PathBuf) {
     app.init(move || {
         let mut state = State {
             handle: Some(handle.clone()),
+            sidebar_pane: PaneState::new(288.0).range(220.0, 410.0),
+            git_pane: PaneState::new(288.0).range(200.0, 500.0).collapsed(),
             ..State::default()
         };
         match service(root, handle) {
@@ -646,26 +705,25 @@ fn view(state: &State, cx: &mut Cx<State>) -> El {
     let palette = Palette::new(dark);
     let kit = palette.kit();
     let compact = cx.window_width() < 980.0;
-    let mut sidebar = !state.data.preferences.sidebar_collapsed;
+    let mut sidebar_pane = if state.panes_initialized {
+        state.sidebar_pane
+    } else {
+        PaneState::new(state.data.preferences.sidebar_width).range(220.0, 410.0)
+    };
+    if !state.panes_initialized {
+        sidebar_pane.set_open(!state.data.preferences.sidebar_collapsed);
+    }
     if state.view == View::Settings {
-        sidebar = true;
+        sidebar_pane.set_open(true);
     }
+    let sidebar = sidebar_pane.is_open();
     let inset = cx.chrome_insets();
-    let mut frame = row()
-        .key("workspace-body")
-        .grow(1.0)
-        .min_h(0.0)
-        .w_full()
-        .fill(palette.canvas);
-    if sidebar {
-        let max_width = (cx.window_width() * 0.36).clamp(220.0, 410.0);
-        frame = frame
-            .child(panels::sidebar(state, &palette, &kit, inset, max_width).key("sidebar-slot"));
-    }
     let mut main = col()
         .key("main-column")
         .grow(1.0)
         .min_w(0.0)
+        .min_h(0.0)
+        .w_full()
         .h_full()
         .fill(palette.canvas)
         .clip_fade(0.0, 0.0, 0.0, 0.0)
@@ -702,20 +760,43 @@ fn view(state: &State, cx: &mut Cx<State>) -> El {
     }
     main = main.child(
         match state.view {
-            View::Terminal => terminal::workspace(state, &palette, &kit),
+            View::Terminal => terminal::workspace(state, &palette, &kit, cx.is_reduced_motion()),
             View::Tasks => panels::tasks(state, &palette, &kit, compact),
             View::Settings => panels::settings(state, &palette, &kit),
             View::Control => panels::control(state, &palette, &kit),
         }
         .key("active-surface"),
     );
+    let sidebar_content = panels::sidebar(state, &palette, &kit, inset);
+    let shell = SplitView::new(main)
+        .key("orbit-shell")
+        .pane_keys(
+            "orbit-sidebar-pane",
+            "orbit-main-pane",
+            "orbit-inspector-pane",
+        )
+        .titlebar(false)
+        .window_drag(false)
+        .hide_sidebar_toggle()
+        .flat_main(true)
+        .frame_inset(0.0)
+        .no_background()
+        .sidebar_padding(0.0, 0.0)
+        .reduced_motion(cx.is_reduced_motion())
+        .sidebar(
+            &sidebar_pane,
+            |s: &mut State| &mut s.sidebar_pane,
+            sidebar_content,
+        )
+        .on_sidebar_width_change(|s: &mut State, width| s.set_sidebar_width(width))
+        .build(&kit);
     let mut root = col()
         .key("orbit-window")
         .w_full()
         .h_full()
         .pt(inset.top)
         .fill(palette.surface)
-        .child(frame.child(main));
+        .child(shell);
     if let Some(dialog) = &state.dialog {
         root = root.child(dialogs::render(state, dialog, &palette, &kit).key("dialog-overlay"));
     }
@@ -830,6 +911,7 @@ fn shortcut(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
                 s.focused()
             }
         }
+        "fullscreen" => tx.toggle_full_screen(),
         "closePane" => {
             if let Some(id) = s.focused() {
                 s.close_pane(id);
@@ -842,10 +924,10 @@ fn shortcut(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
         "zoomIn" => s.zoom(1),
         "zoomOut" => s.zoom(-1),
         "zoomReset" => s.zoom(0),
-        "sidebar" => s.preferences(|prefs| prefs.sidebar_collapsed = !prefs.sidebar_collapsed),
+        "sidebar" => s.set_sidebar_open(!s.sidebar_is_open()),
         "git" => {
             s.refresh_git();
-            s.preferences(|prefs| prefs.git_open = !prefs.git_open);
+            s.set_git_open(!s.git_is_open());
         }
         "settings" => s.set_view(if s.view == View::Settings {
             s.previous_view

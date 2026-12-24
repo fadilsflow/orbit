@@ -42,7 +42,7 @@ pub(super) fn main_header(
         header = header.child(
             icon_control(&icons::SIDEBAR, "Show sidebar (⌘B)")
                 .disabled(s.view == View::Settings)
-                .on_press(|s: &mut State| s.preferences(|prefs| prefs.sidebar_collapsed = false))
+                .on_press(|s: &mut State| s.set_sidebar_open(true))
                 .build(k)
                 .key("sidebar-toggle-collapsed"),
         );
@@ -77,12 +77,12 @@ pub(super) fn main_header(
                 .h_full(),
         );
         let dirty_count = s.git.as_ref().map_or(0, |git| git.files.len());
-        let git_btn = icon_control(&icons::LAYOUT_RIGHT, "Git changes (⌘⇧G)")
-            .shortcut("cmd+shift+g")
-            .pressed(s.data.preferences.git_open)
+        let git_btn = icon_control(&icons::LAYOUT_RIGHT, "Git changes (⌘L)")
+            .shortcut("cmd+l")
+            .pressed(s.git_is_open())
             .on_press(|s: &mut State| {
                 s.refresh_git();
-                s.preferences(|prefs| prefs.git_open = !prefs.git_open);
+                s.set_git_open(!s.git_is_open());
             })
             .build(k)
             .key("git-toggle");

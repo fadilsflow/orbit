@@ -314,7 +314,7 @@ pub(in crate::ui::panels) fn session_row(
                 .center()
                 .child(avatar),
         )
-        .depth(u8::from(grouped))
+        .depth(if grouped { 2 } else { 0 })
         .height(30.0)
         .selected(active)
         .title_style(rune::TextStyle::new(12.5, 440.0));
@@ -396,7 +396,6 @@ pub(in crate::ui::panels) fn session_row(
     let project = project.map_or("", |item| item.name.as_str());
     item.build(k)
         .key(format!("session-{}", session.id))
-        .px(3.5)
         .min_w(0.0)
         .label(format!(
             "{}, {project}, {provider}, {description}",

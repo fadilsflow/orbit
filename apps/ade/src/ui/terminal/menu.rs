@@ -76,10 +76,6 @@ pub(in crate::ui) fn sidebar_session_menu(
     show_session_menu(menu, id, anchor, tx);
 }
 
-pub(super) fn session_menu(s: &mut State, id: &str, tx: &mut Tx) {
-    pane_session_menu(s, id, format!("terminal-{id}"), tx);
-}
-
 pub(super) fn pane_session_menu(
     s: &mut State,
     id: &str,

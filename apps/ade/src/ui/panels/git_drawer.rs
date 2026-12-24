@@ -47,9 +47,7 @@ fn worktrees(status: &git::Status, scope: &Scope, p: &Palette, k: &Kit) -> El {
 pub(in crate::ui) fn git_drawer(s: &State, p: &Palette, k: &Kit) -> El {
     let mut content = col()
         .key("git-drawer")
-        .w(288.0)
-        .min_w(200.0)
-        .max_w_frac(0.36)
+        .w_full()
         .h_full()
         .fill(p.surface)
         .border_sides([0.0, 0.0, 0.0, 1.0], p.rule)
@@ -70,7 +68,7 @@ pub(in crate::ui) fn git_drawer(s: &State, p: &Palette, k: &Kit) -> El {
                     |s, _| s.refresh_git(),
                 ))
                 .child(small_action(k, &icons::CLOSE, "Close Git", |s, _| {
-                    s.preferences(|prefs| prefs.git_open = false)
+                    s.set_git_open(false)
                 })),
         )
         .child(divider_h(k));
@@ -97,10 +95,11 @@ pub(in crate::ui) fn git_drawer(s: &State, p: &Palette, k: &Kit) -> El {
         {
             return content.child(scroll("diff-text", label(diff, 11.0, 400.0, p.ink).wrap()));
         }
-        return content.w(500.0).child(
+        return content.child(
             DiffView::new(|s: &State| &s.diff_model, |s: &mut State| &mut s.diff_model)
                 .build(s, k)
                 .grow(1.0)
+                .min_w(0.0)
                 .min_h(0.0),
         );
     }

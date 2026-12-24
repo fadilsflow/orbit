@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet};
 
 use super::*;
 
-const VERSIONS: [Option<&str>; 12] = [
+const VERSIONS: [Option<&str>; 13] = [
     Some(include_str!("../../migrations/01.sql")),
     Some(include_str!("../../migrations/02.sql")),
     None,
@@ -15,6 +15,7 @@ const VERSIONS: [Option<&str>; 12] = [
     Some(include_str!("../../migrations/10.sql")),
     None,
     Some(include_str!("../../migrations/12.sql")),
+    None,
 ];
 
 pub(super) fn run(db: &mut Connection) -> Result<()> {
@@ -43,7 +44,7 @@ pub(super) fn run(db: &mut Connection) -> Result<()> {
                 .with_context(|| format!("Apply Orbit schema version {version}"))?;
         }
         match version {
-            3 | 9 | 11 => upgrade_shortcuts(&tx)?,
+            3 | 9 | 11 | 13 => upgrade_shortcuts(&tx)?,
             4 => {
                 move_workspace_layouts(&tx)?;
                 upgrade_shortcuts(&tx)?;
@@ -108,6 +109,7 @@ fn upgrade_shortcuts(tx: &Transaction<'_>) -> Result<()> {
         ("closePane", "Mod+Shift+Backspace"),
         ("nextTab", "Ctrl+PageDown"),
         ("previousTab", "Ctrl+PageUp"),
+        ("git", "Mod+Shift+G"),
     ]);
     let custom: HashMap<_, _> = SHORTCUTS
         .into_iter()

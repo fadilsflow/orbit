@@ -33,8 +33,10 @@ fn unified_sidebar_preferences_round_trip_without_migrating_sessions() -> Result
     let mut preferences = store.preferences()?;
     assert!(!preferences.sidebar_group_by_project);
     assert!(!preferences.sidebar_active_only);
+    assert!(!preferences.sidebar_sessions_collapsed);
     preferences.sidebar_group_by_project = true;
     preferences.sidebar_active_only = true;
+    preferences.sidebar_sessions_collapsed = true;
     preferences.sidebar_project_filter = Some("project-stable-id".into());
     preferences
         .sidebar_expanded_projects
@@ -43,6 +45,7 @@ fn unified_sidebar_preferences_round_trip_without_migrating_sessions() -> Result
     let restored = store.preferences()?;
     assert!(restored.sidebar_group_by_project);
     assert!(restored.sidebar_active_only);
+    assert!(restored.sidebar_sessions_collapsed);
     assert_eq!(
         restored.sidebar_project_filter.as_deref(),
         Some("project-stable-id")
@@ -95,7 +98,7 @@ fn upgrades_legacy_layouts_without_losing_session_data() -> Result<()> {
     db.execute(
         "INSERT INTO preferences VALUES (1,?1)",
         [serde_json::json!({
-            "theme":"dark","shortcuts":{"newSession":"Mod+Y"},"futureSetting":true
+            "theme":"dark","shortcuts":{"newSession":"Mod+Y","git":"Mod+Shift+G"},"futureSetting":true
         })
         .to_string()],
     )?;
@@ -104,6 +107,8 @@ fn upgrades_legacy_layouts_without_losing_session_data() -> Result<()> {
     assert_eq!(store.sessions()?.len(), 2);
     assert_eq!(store.preferences()?.theme, "dark");
     assert_eq!(store.preferences()?.shortcuts["newSession"], "Mod+Y");
+    assert_eq!(store.preferences()?.shortcuts["git"], "Mod+L");
+    assert_eq!(store.preferences()?.shortcuts["fullscreen"], "Mod+Shift+F");
     assert_eq!(store.preferences()?.shortcuts["zoomIn"], "Mod+=");
     assert_eq!(store.preferences()?.shortcuts["zoomOut"], "Mod+-");
     assert_eq!(store.preferences()?.shortcuts["zoomReset"], "Mod+0");
@@ -131,7 +136,7 @@ fn upgrades_legacy_layouts_without_losing_session_data() -> Result<()> {
             .db
             .query_row("SELECT count(*) FROM schema_migrations", [], |r| r
                 .get::<_, i64>(0))?,
-        12
+        13
     );
     store.shutdown()
 }
@@ -174,7 +179,7 @@ fn store_rejects_future_schema_and_concurrent_owner() -> Result<()> {
     assert!(Store::open(root.path()).is_err());
     store
         .db
-        .execute("INSERT INTO schema_migrations VALUES (13,'test')", [])?;
+        .execute("INSERT INTO schema_migrations VALUES (14,'test')", [])?;
     store.shutdown()?;
     assert!(
         Store::open(root.path())
