@@ -248,8 +248,19 @@ pub(super) fn header_tabs(s: &State, p: &Palette, k: &Kit) -> El {
     let mut strip = add_file_tabs(strip, s, p, k);
     if has_tabs {
         strip = strip.child(
-            small_action(k, &icons::PLUS, "New session", |s, _| s.open_new_session())
-                .key("new-terminal-tab"),
+            small_action(k, &icons::PLUS, "New session", |s, _| {
+                s.launch_menu = if s
+                    .launch_menu
+                    .as_ref()
+                    .is_some_and(|menu| menu.is_quick_at("new-terminal-tab"))
+                {
+                    None
+                } else {
+                    let project = s.scope.as_ref().map(|scope| scope.project.clone());
+                    Some(launch_menu::LaunchMenu::quick("new-terminal-tab", project))
+                };
+            })
+            .key("new-terminal-tab"),
         );
     }
     row()

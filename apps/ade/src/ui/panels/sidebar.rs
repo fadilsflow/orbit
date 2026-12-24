@@ -71,16 +71,6 @@ pub(in crate::ui) fn sidebar(s: &State, p: &Palette, k: &Kit) -> El {
         body = body.child(section.build(k));
     } else {
         let mut navigation = col().key("sidebar-navigation").w_full().gap(3.0);
-        navigation = navigation.child(
-            SidebarRow::new("Projects")
-                .avatar(design::mark(&icons::FOLDER, p.faint))
-                .height(28.0)
-                .title_style(rune::TextStyle::new(12.5, 440.0))
-                .trailing(design::mark(&icons::CHEVRON_DOWN, p.faint))
-                .on_select(projects_menu)
-                .build(k)
-                .key("nav-projects"),
-        );
         for (view, name, icon) in SECTIONS {
             let active = s.view == view;
             let mark = design::mark(icon, if active { p.ink_bright } else { p.faint });
@@ -164,53 +154,6 @@ fn nav_row(
     if active { el.fill(p.nav_active) } else { el }
 }
 
-fn projects_menu(s: &mut State, tx: &mut Tx) {
-    let (archived, available): (Vec<_>, Vec<_>) =
-        s.data.projects.iter().partition(|project| project.archived);
-    let mut menu = PopupMenu::new()
-        .item(PopupItem::new("open-folder", "Open project folder…").symbol("folder.badge.plus"));
-    if !available.is_empty() {
-        menu = menu.separator().items(available.into_iter().map(|project| {
-            PopupItem::new(format!("open:{}", project.id), &project.name)
-                .checked(
-                    s.scope
-                        .as_ref()
-                        .is_some_and(|scope| scope.project == project.id),
-                )
-                .symbol("folder")
-        }));
-    }
-    if !archived.is_empty() {
-        let restorations = archived.into_iter().map(|project| {
-            PopupItem::new(format!("restore:{}", project.id), &project.name)
-                .symbol("arrow.uturn.backward")
-        });
-        menu = menu.separator().submenu(
-            "Restore archived project",
-            PopupMenu::new().items(restorations),
-        );
-    }
-    tx.popup_menu(
-        menu,
-        "nav-projects",
-        |s: &mut State, picked, tx| match picked {
-            Some("open-folder") => dialogs::open_folder(s, tx),
-            Some(key) if key.starts_with("open:") => {
-                s.set_view(View::Terminal);
-                s.select(Scope {
-                    project: key[5..].into(),
-                    worktree: None,
-                });
-            }
-            Some(key) if key.starts_with("restore:") => {
-                let id = key[8..].to_owned();
-                s.change(move |core| core.store.archive_project(&id, false));
-            }
-            _ => {}
-        },
-    );
-}
-
 fn project_group(s: &State, project: &Project, rows: Vec<El>, p: &Palette, k: &Kit) -> El {
     let id = project.id.clone();
     let context = project.clone();
@@ -249,13 +192,35 @@ fn project_group(s: &State, project: &Project, rows: Vec<El>, p: &Palette, k: &K
         .group_opacity(0.0, 1.0);
     let new_project = project.id.clone();
     let plus_anchor = format!("project-new-session-{}", project.id);
+    let plus_key = plus_anchor.clone();
+    let plus_open = s
+        .launch_menu
+        .as_ref()
+        .is_some_and(|menu| menu.is_quick_at(&plus_anchor));
     let plus = icon_control(&icons::PLUS, "New session in project")
         .variant(rune_kit::IconButtonVariant::Ghost)
         .side(24.0)
-        .on_press(move |s: &mut State| new_project_session(s, &new_project))
+        .on_press(move |s: &mut State| {
+            s.launch_menu = if s
+                .launch_menu
+                .as_ref()
+                .is_some_and(|menu| menu.is_quick_at(&plus_key))
+            {
+                None
+            } else {
+                Some(launch_menu::LaunchMenu::quick(
+                    plus_key.clone(),
+                    Some(new_project.clone()),
+                ))
+            };
+        })
         .build(k)
-        .key(plus_anchor)
-        .group_opacity(0.0, 1.0);
+        .key(plus_anchor);
+    let plus = if plus_open {
+        plus
+    } else {
+        plus.group_opacity(0.0, 1.0)
+    };
     let actions = row().center_y().gap(2.0).child(menu_action).child(plus);
     let mut group = Collapsible::new(project.name.clone(), expanded)
         .key(format!("project-group-{}", project.id))
@@ -305,18 +270,7 @@ fn project_group(s: &State, project: &Project, rows: Vec<El>, p: &Palette, k: &K
         .on_secondary_press(move |_: &mut State, point, tx| project_menu(&context, point, tx))
 }
 
-fn new_project_session(s: &mut State, project: &str) {
-    s.set_view(View::Terminal);
-    let scope = Scope {
-        project: project.to_owned(),
-        worktree: None,
-    };
-    s.scope = Some(scope.clone());
-    s.select(scope);
-    s.open_new_session();
-}
-
-fn project_avatar(s: &State, project: &Project, p: &Palette) -> El {
+pub(in crate::ui) fn project_avatar(s: &State, project: &Project, p: &Palette) -> El {
     let initials = project_monogram(&project.name);
     let appearance = project.appearance.as_ref();
     let value = appearance
@@ -598,7 +552,7 @@ mod tests {
                     .find(|item| item.key.as_deref() == Some("session-filters"))
                     .is_some_and(|item| item.opacity > 0.9)
             );
-            let (outside_x, outside_y) = center(&rt, "nav-projects");
+            let (outside_x, outside_y) = center(&rt, "nav-Terminal");
             rt.pointer_move(outside_x, outside_y);
             rt.frame(0.2);
             assert!(
@@ -711,10 +665,13 @@ mod tests {
 
             click(&mut rt, "nav-Tasks");
             assert_eq!(rt.state.view, View::Tasks);
-            click(&mut rt, "nav-projects");
-            assert!(rt.popup_menu().is_some());
-            rt.resolve_popup(None)?;
-            rt.frame(0.0);
+            click(&mut rt, "nav-new-session");
+            assert!(
+                rt.elements()
+                    .iter()
+                    .any(|item| item.key.as_deref() == Some("new-session-dialog"))
+            );
+            click(&mut rt, "dialog-cancel");
             click(&mut rt, "sidebar-command-palette");
             assert!(
                 rt.elements()
@@ -796,5 +753,95 @@ mod tests {
         click(&mut rt, "inspector-Git");
         let inspector_width = width(&rt, "orbit-inspector-pane");
         assert!(inspector_width > 0.0 && inspector_width < crate::ui::INSPECTOR_DEFAULT_WIDTH);
+    }
+
+    #[test]
+    fn sidebar_removes_projects_row_and_opens_new_session_and_quick_launch() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let store = crate::store::Store::open(root.path())?;
+        let project = store.add_project(root.path())?;
+        let preferences = Preferences {
+            sidebar_group_by_project: true,
+            ..Preferences::default()
+        };
+        let state = State {
+            data: Data {
+                projects: store.projects()?,
+                preferences,
+                ..Data::default()
+            },
+            scope: Some(Scope {
+                project: project.clone(),
+                worktree: None,
+            }),
+            ..State::default()
+        };
+        let mut rt = Runtime::new(state, crate::ui::view, (1310.0, 820.0), Env::new(true, 1.0));
+        rt.frame(0.0);
+
+        let has_key = |rt: &Runtime<State>, key: &str| {
+            rt.elements()
+                .iter()
+                .any(|item| !item.exiting && item.key.as_deref() == Some(key))
+        };
+        let click = |rt: &mut Runtime<State>, key: &str| {
+            let [x, y, w, h] = rt
+                .elements()
+                .into_iter()
+                .find(|item| !item.exiting && item.key.as_deref() == Some(key))
+                .unwrap_or_else(|| panic!("Missing element {key}"))
+                .rect;
+            rt.pointer_down(x + w / 2.0, y + h / 2.0);
+            rt.pointer_up(x + w / 2.0, y + h / 2.0);
+            rt.frame(0.0);
+        };
+
+        assert!(!has_key(&rt, "nav-projects"));
+
+        click(&mut rt, "nav-new-session");
+        assert!(has_key(&rt, "new-session-dialog"));
+        assert!(has_key(&rt, "new-session-project"));
+        assert!(has_key(&rt, "new-session-open-project"));
+        assert!(has_key(&rt, "dialog-field-0"));
+        assert!(has_key(&rt, "new-session-agent"));
+
+        click(&mut rt, "new-session-agent");
+        assert!(has_key(&rt, "new-session-agent-option-claude"));
+        assert!(has_key(&rt, "new-session-agent-option-codex"));
+        assert!(has_key(&rt, "new-session-agent-option-opencode"));
+        assert!(has_key(&rt, "new-session-agent-option-shell"));
+        click(&mut rt, "new-session-agent-option-claude");
+        assert_eq!(
+            dialogs::new_session_draft(&rt.state).map(|draft| draft.preset.as_str()),
+            Some("claude")
+        );
+
+        click(&mut rt, "new-session-project");
+        assert!(has_key(
+            &rt,
+            &format!("new-session-project-option-{project}")
+        ));
+        assert!(has_key(&rt, "new-session-project-add"));
+        click(&mut rt, "new-session-close");
+        assert!(rt.state.launch_menu.is_none());
+        assert!(rt.state.dialog.is_some());
+        click(&mut rt, "new-session-close");
+        assert!(rt.state.dialog.is_none());
+
+        let plus_key = format!("project-new-session-{project}");
+        click(&mut rt, &plus_key);
+        assert!(has_key(&rt, "launch-menu-search"));
+        for preset in ["shell", "claude", "codex", "antigravity", "opencode"] {
+            assert!(has_key(&rt, &format!("launch-option-{preset}")));
+        }
+        assert!(has_key(&rt, "launch-option-dialog"));
+        click(&mut rt, "launch-option-dialog");
+        assert!(has_key(&rt, "new-session-dialog"));
+        assert_eq!(
+            dialogs::new_session_draft(&rt.state).and_then(|draft| draft.project.as_deref()),
+            Some(project.as_str())
+        );
+
+        store.shutdown()
     }
 }

@@ -1,4 +1,7 @@
+mod new_session;
 mod palette;
+pub(super) use new_session::Draft as NewSessionDraft;
+pub(super) use new_session::provider_missing as new_session_provider_missing;
 pub(super) use palette::key as palette_key;
 use std::fmt;
 
@@ -34,6 +37,7 @@ pub(super) enum Form {
     RemoveProject(String),
     Appearance(String),
     Palette,
+    NewSession(NewSessionDraft),
     Custom,
     Worktree,
     RemoveWorktree(PathBuf),
@@ -112,6 +116,7 @@ fn title(form: &Form) -> &str {
         Form::RemoveProject(_) => "Remove project?",
         Form::Appearance(_) => "Project appearance",
         Form::Palette => "Command palette",
+        Form::NewSession(_) => "New session",
         Form::Custom => "Run a command",
         Form::Worktree => "Create worktree",
         Form::RemoveWorktree(_) => "Remove worktree",
@@ -145,7 +150,74 @@ fn title(form: &Form) -> &str {
     }
 }
 
+pub(super) fn new_session(s: &State, project: Option<String>) -> Dialog {
+    Dialog::new(
+        Form::NewSession(NewSessionDraft {
+            project: project.or_else(|| new_session::default_project(s)),
+            preset: new_session::default_preset(s),
+        }),
+        &[""],
+    )
+}
+
+pub(super) fn new_session_draft(s: &State) -> Option<&NewSessionDraft> {
+    match s.dialog.as_ref()?.form {
+        Form::NewSession(ref draft) => Some(draft),
+        _ => None,
+    }
+}
+
+pub(super) fn new_session_select_width() -> f32 {
+    new_session::SELECT_WIDTH
+}
+
+pub(super) fn set_new_session_project(s: &mut State, project: String) {
+    if let Some(Dialog {
+        form: Form::NewSession(draft),
+        ..
+    }) = s.dialog.as_mut()
+    {
+        draft.project = Some(project);
+    }
+}
+
+pub(super) fn set_new_session_preset(s: &mut State, preset: String) {
+    if let Some(Dialog {
+        form: Form::NewSession(draft),
+        ..
+    }) = s.dialog.as_mut()
+    {
+        draft.preset = preset;
+    }
+}
+
 pub(super) fn render(s: &State, d: &Dialog, p: &Palette, k: &Kit) -> El {
+    if let Form::NewSession(draft) = &d.form {
+        let panel = col()
+            .key("dialog")
+            .role("dialog")
+            .label("New session")
+            .w(new_session::DIALOG_WIDTH)
+            .max_w_frac(0.94)
+            .max_h_frac(0.9)
+            .padding(18.0)
+            .radius(12.0)
+            .fill(p.elevated)
+            .border(1.0, p.rule)
+            .modal(false, |s: &mut State| {
+                s.launch_menu = None;
+                s.dialog = None;
+            })
+            .child(new_session::view(s, d, draft, p, k));
+        return col()
+            .key("dialog-backdrop")
+            .absolute(0.0, 0.0)
+            .w_full()
+            .h_full()
+            .center()
+            .fill(k.c.scrim)
+            .child(panel);
+    }
     let mut body = col().gap(10.0).w_full();
     let mut labels: Vec<(&str, bool)> = match &d.form {
         Form::Project => vec![("Absolute folder path", false)],
@@ -455,6 +527,7 @@ fn submit(s: &mut State) {
             s.change(move |core| core.store.set_appearance(&id, &kind, &appearance));
         }
         Form::Palette => s.dialog = Some(dialog),
+        Form::NewSession(draft) => new_session::submit(s, draft, value(0)),
         Form::Custom => s.launch(Launch {
             preset: "custom".into(),
             custom: Some(value(0)),

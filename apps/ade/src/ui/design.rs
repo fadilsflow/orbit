@@ -13,6 +13,12 @@ pub(super) static PIN: rune::Icon = rune::Icon {
     body: r#"<path d="M6 2.5H10L9 4.5V7L11.5 9.5V10.5H4.5V9.5L7 7V4.5L6 2.5Z" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"/><path d="M8 10.5V14.5" stroke="currentColor" stroke-linecap="round"/>"#,
 };
 
+pub(super) static FOLDER_PLUS: rune::Icon = rune::Icon {
+    name: "orbit-folder-plus",
+    view: 16.0,
+    body: r#"<path d="M2.25 4.25C2.25 3.7 2.7 3.25 3.25 3.25H6.15L7.65 4.75H12.75C13.3 4.75 13.75 5.2 13.75 5.75V12C13.75 12.55 13.3 13 12.75 13H3.25C2.7 13 2.25 12.55 2.25 12V4.25Z" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/><path d="M8 7V11M6 9H10" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/>"#,
+};
+
 /// Orbit mark from `assets/prod/logo.svg` as a monochrome Rune icon.
 /// Kept on the glyph-atlas path (alpha mask + GPU tint) so it renders without the
 /// `svg` (multi-colour) feature and without runtime image decoding.

@@ -55,6 +55,7 @@ pub struct Update {
 #[derive(Clone, Debug, Default)]
 pub struct Launch {
     pub preset: String,
+    pub title: Option<String>,
     pub custom: Option<String>,
     pub task: Option<String>,
     pub prompt: Option<String>,
@@ -392,10 +393,16 @@ impl Workspace {
             mode,
         )?;
         let is_agent_session = agent::is_provider(&options.preset);
+        let title = options
+            .title
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map_or_else(|| agent::label(&options.preset).to_owned(), str::to_owned);
         let session = Session {
             id: Uuid::new_v4().to_string(),
             project_id: project.id.clone(),
-            title: agent::label(&options.preset).into(),
+            title,
             preset: options.preset,
             command: options.custom,
             cwd,

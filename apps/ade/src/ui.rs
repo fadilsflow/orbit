@@ -2,6 +2,7 @@ mod avatar;
 mod chrome;
 mod design;
 mod dialogs;
+mod launch_menu;
 mod panels;
 mod terminal;
 
@@ -110,6 +111,7 @@ struct State {
     current_task: Option<String>,
     show_archived_sessions: bool,
     dialog: Option<Dialog>,
+    launch_menu: Option<launch_menu::LaunchMenu>,
     maximized: Option<String>,
     previous_tab: Option<String>,
     workspace_history: Vec<Scope>,
@@ -302,13 +304,17 @@ impl State {
     }
 
     fn open_palette(&mut self) {
+        self.launch_menu = None;
         self.dialog = Some(Dialog::new(Form::Palette, &[""]));
     }
 
     fn open_new_session(&mut self) {
-        self.active_file_tab = None;
-        self.set_view(View::Terminal);
-        self.open_palette();
+        self.open_new_session_for(None);
+    }
+
+    fn open_new_session_for(&mut self, project: Option<String>) {
+        self.launch_menu = None;
+        self.dialog = Some(dialogs::new_session(self, project));
     }
 
     fn set_view(&mut self, view: View) {
@@ -316,6 +322,7 @@ impl State {
             self.previous_view = self.view;
         }
         self.view = view;
+        self.launch_menu = None;
         self.dialog = None;
     }
 
@@ -383,41 +390,48 @@ impl State {
         }
     }
 
-    fn launch(&mut self, mut options: Launch) {
+    fn launch(&mut self, options: Launch) {
         if let Some(scope) = self.scope.clone() {
-            if options.task.is_none() && options.parent.is_none() {
-                options.parent = self.layout.focus.clone();
-            }
-            self.set_view(View::Terminal);
-            let retry_scope = scope.clone();
-            self.request(move |core| {
-                match core.start(
-                    scope,
-                    Launch {
-                        preset: options.preset.clone(),
-                        custom: options.custom.clone(),
-                        task: options.task.clone(),
-                        prompt: options.prompt.clone(),
-                        parent: options.parent.clone(),
-                        direction: options.direction,
-                        concurrent: options.concurrent,
-                        picker: options.picker,
-                    },
-                ) {
-                    Err(error) if error.to_string().starts_with("Another Agent Session") => {
-                        options.concurrent = true;
-                        Err(dialogs::ConfirmLaunch {
-                            scope: retry_scope,
-                            options,
-                        }
-                        .into())
-                    }
-                    result => result,
-                }
-            });
+            self.launch_in(scope, options);
         } else {
             self.dialog = Some(Dialog::new(Form::Project, &[""]));
         }
+    }
+
+    fn launch_in(&mut self, scope: Scope, mut options: Launch) {
+        let same_scope = self.scope.as_ref() == Some(&scope);
+        if options.task.is_none() && options.parent.is_none() && same_scope {
+            options.parent = self.layout.focus.clone();
+        }
+        self.scope = Some(scope.clone());
+        self.set_view(View::Terminal);
+        let retry_scope = scope.clone();
+        self.request(move |core| {
+            match core.start(
+                scope,
+                Launch {
+                    preset: options.preset.clone(),
+                    title: options.title.clone(),
+                    custom: options.custom.clone(),
+                    task: options.task.clone(),
+                    prompt: options.prompt.clone(),
+                    parent: options.parent.clone(),
+                    direction: options.direction,
+                    concurrent: options.concurrent,
+                    picker: options.picker,
+                },
+            ) {
+                Err(error) if error.to_string().starts_with("Another Agent Session") => {
+                    options.concurrent = true;
+                    Err(dialogs::ConfirmLaunch {
+                        scope: retry_scope,
+                        options,
+                    }
+                    .into())
+                }
+                result => result,
+            }
+        });
     }
 
     fn show_session(&mut self, id: String) {
@@ -1110,6 +1124,11 @@ fn view(state: &State, cx: &mut Cx<State>) -> El {
     if let Some(dialog) = &state.dialog {
         root = root.child(dialogs::render(state, dialog, &palette, &kit).key("dialog-overlay"));
     }
+    let mut overlays = Vec::new();
+    launch_menu::render(state, &palette, &kit, &mut overlays);
+    for overlay in overlays {
+        root = root.child(overlay);
+    }
     root
 }
 
@@ -1158,6 +1177,10 @@ pub(crate) fn shortcut_chord(event: &KeyEvent) -> Option<String> {
 }
 
 fn shortcut(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
+    if event.key == Key::Escape && s.launch_menu.is_some() {
+        s.launch_menu = None;
+        return true;
+    }
     if event.key == Key::Escape && s.dialog.is_some() {
         s.dialog = None;
         return true;
