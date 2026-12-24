@@ -53,23 +53,33 @@ fn committed_files_section(status: &git::Status, scope: &Scope, p: &Palette, k: 
             .gap(7.0)
             .px(4.0)
             .py(5.0)
-            .child(label("COMMITTED", 11.5, 680.0, p.quiet))
-            .child(badge(
-                k,
+            .child(label("COMMITTED", 11.5, 560.0, p.quiet))
+            .child(label(
                 status.committed_files.len().to_string(),
-                BadgeVariant::Subtle,
+                11.5,
+                440.0,
+                p.quiet,
             )),
     );
     for file in &status.committed_files {
         let name = file.path.rsplit('/').next().unwrap_or(&file.path);
-        let parent = file.path.rsplit_once('/').map_or("", |(parent, _)| parent);
+        let title = format!("{name} {}", file.path);
         let path = file.path.clone();
         let path_for_preview = path.clone();
         let scope_for_preview = scope.clone();
-        let mut item = row().w_full().center_y().gap(7.0).child(
-            SidebarRow::new(name)
+        let item = row().w_full().center_y().gap(7.0).child(
+            SidebarRow::new(title)
                 .height(34.0)
                 .icon(rune_kit::file_icon(name))
+                .title_style(rune::TextStyle::new(12.0, 440.0))
+                .trailing(
+                    row()
+                        .center_y()
+                        .gap(5.0)
+                        .child(label(format!("+{}", file.additions), 11.0, 440.0, p.green))
+                        .child(label(format!("-{}", file.deletions), 11.0, 440.0, p.red))
+                        .child(label("M", 11.0, 560.0, p.amber)),
+                )
                 .on_select(move |s: &mut State, _| {
                     let (scope, path) = (scope_for_preview.clone(), path_for_preview.clone());
                     s.request(move |core| {
@@ -91,16 +101,6 @@ fn committed_files_section(status: &git::Status, scope: &Scope, p: &Palette, k: 
                 .grow(1.0)
                 .min_w(0.0),
         );
-        if !parent.is_empty() {
-            item = item.child(label(parent, 10.5, 440.0, p.quiet).shrink());
-        }
-        item = item.child(el().grow(1.0));
-        if file.additions > 0 {
-            item = item.child(label(format!("+{}", file.additions), 11.0, 540.0, p.green));
-        }
-        if file.deletions > 0 {
-            item = item.child(label(format!("-{}", file.deletions), 11.0, 540.0, p.red));
-        }
         section = section.child(item.key(format!("git-committed-{}", file.path)));
     }
     section
@@ -515,33 +515,30 @@ pub(in crate::ui) fn git_drawer(s: &State, p: &Palette, k: &Kit) -> El {
                     .gap(6.0)
                     .px(4.0)
                     .py(4.0)
-                    .child(label(heading, 11.5, 640.0, p.ink))
-                    .child(badge(
-                        k,
-                        changed.len().to_string(),
-                        if staged {
-                            BadgeVariant::Success
-                        } else {
-                            BadgeVariant::Subtle
-                        },
-                    )),
+                    .child(label(heading.to_uppercase(), 11.5, 560.0, p.quiet))
+                    .child(label(changed.len().to_string(), 11.5, 440.0, p.quiet)),
             );
             for file in changed {
                 let scope_view = scope.clone();
                 let scope_stage = scope.clone();
                 let path_view = file.path.clone();
                 let path_stage = file.path.clone();
-                let name = file.path.clone();
+                let name = file
+                    .path
+                    .rsplit('/')
+                    .next()
+                    .unwrap_or(&file.path)
+                    .to_owned();
+                let title = format!("{name} {}", file.path);
                 let conflicted = file.is_conflicted();
                 let includes_unstaged = !staged && file.staged != ' ' && file.staged != '?';
                 let hover_key = format!("{}:{name}", if staged { "staged" } else { "changes" });
                 let is_hovered = s.hovered_git_file.as_deref() == Some(hover_key.as_str());
                 let mark = if staged { file.staged } else { file.unstaged };
-                let ink = match mark {
-                    'A' | '?' => p.green,
-                    'D' | 'U' => p.red,
-                    'M' => p.amber,
-                    _ => p.accent,
+                let (additions, deletions) = if staged {
+                    (file.staged_additions, file.staged_deletions)
+                } else {
+                    (file.unstaged_additions, file.unstaged_deletions)
                 };
                 let hover_key_for_event = hover_key.clone();
                 let mut file_row = row()
@@ -560,9 +557,26 @@ pub(in crate::ui) fn git_drawer(s: &State, p: &Palette, k: &Kit) -> El {
                         }
                     })
                     .child(
-                        SidebarRow::new(&name)
+                        SidebarRow::new(title)
                             .height(29.0)
                             .icon(rune_kit::file_icon(&name))
+                            .title_style(rune::TextStyle::new(12.0, 440.0))
+                            .trailing({
+                                let mut trailing = row()
+                                    .center_y()
+                                    .gap(5.0)
+                                    .child(label(format!("+{additions}"), 11.0, 440.0, p.green))
+                                    .child(label(format!("-{deletions}"), 11.0, 440.0, p.red));
+                                if !is_hovered {
+                                    trailing = trailing.child(label(
+                                        mark.to_string(),
+                                        11.0,
+                                        560.0,
+                                        p.amber,
+                                    ));
+                                }
+                                trailing
+                            })
                             .on_select(move |s: &mut State, _| {
                                 let (scope, path) = (scope_view.clone(), path_view.clone());
                                 s.request(move |core| {
@@ -586,7 +600,7 @@ pub(in crate::ui) fn git_drawer(s: &State, p: &Palette, k: &Kit) -> El {
                                 });
                             })
                             .build(k)
-                            .help(name)
+                            .help(&file.path)
                             .grow(1.0)
                             .min_w(0.0),
                     );
@@ -636,13 +650,6 @@ pub(in crate::ui) fn git_drawer(s: &State, p: &Palette, k: &Kit) -> El {
                         } else {
                             "Stage the entire file"
                         }),
-                    );
-                } else {
-                    file_row = file_row.child(
-                        label(mark.to_string(), 10.5, 700.0, ink)
-                            .font(rune::TextStyle::new(10.5, 700.0).mono())
-                            .w(18.0)
-                            .center(),
                     );
                 }
                 files = files.child(file_row);

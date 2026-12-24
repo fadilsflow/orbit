@@ -13,6 +13,25 @@ pub(super) static PIN: rune::Icon = rune::Icon {
     body: r#"<path d="M6 2.5H10L9 4.5V7L11.5 9.5V10.5H4.5V9.5L7 7V4.5L6 2.5Z" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"/><path d="M8 10.5V14.5" stroke="currentColor" stroke-linecap="round"/>"#,
 };
 
+/// Orbit mark from `assets/prod/logo.svg` as a monochrome Rune icon.
+/// Kept on the glyph-atlas path (alpha mask + GPU tint) so it renders without the
+/// `svg` (multi-colour) feature and without runtime image decoding.
+pub(super) static ORBIT_MARK: rune::Icon = rune::Icon {
+    name: "orbit-mark",
+    view: 128.0,
+    body: r#"<path d="M 96.841 55.200 A 34.0 34.0 0 1 1 72.800 31.159" fill="none" stroke="currentColor" stroke-width="10.5" stroke-linecap="round"/><circle cx="64" cy="64" r="11.5" fill="currentColor"/><circle cx="88.04" cy="39.96" r="7.2" fill="currentColor"/>"#,
+};
+
+/// Orbit brand tile (`logo.svg` background + mark) for empty states.
+/// Uses the shared logo colors so it looks the same in dark and light themes.
+pub(super) fn brand_logo(size: f32) -> El {
+    el().size(size, size)
+        .radius(size * (24.0 / 128.0))
+        .fill(Color::srgb(0x0A0A0C))
+        .center()
+        .child(rune::icon(&ORBIT_MARK, size).color(Color::WHITE))
+}
+
 pub(super) struct Palette {
     pub dark: bool,
     pub canvas: Color,

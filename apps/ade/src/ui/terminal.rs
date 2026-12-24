@@ -444,25 +444,13 @@ fn empty_workspace(s: &State, p: &Palette, k: &Kit) -> El {
     } else {
         "Open a project folder"
     };
-    let glyph = if open {
-        &icons::TERMINAL
-    } else {
-        &icons::FOLDER
-    };
     let mut body = col()
         .w_full()
         .grow(1.0)
         .padding(24.0)
         .center()
         .gap(12.0)
-        .child(
-            el().size(46.0, 46.0)
-                .radius(12.0)
-                .fill(p.surface)
-                .border(1.0, p.rule)
-                .center()
-                .child(rune::icon(glyph, 24.0).color(p.accent)),
-        )
+        .child(design::brand_logo(52.0))
         .child(label(title, 24.0, 650.0, p.ink));
     if s.ready {
         let actions = if open {

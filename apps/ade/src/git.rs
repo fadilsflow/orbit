@@ -1,4 +1,5 @@
 use std::{
+    collections::HashMap,
     ffi::OsStr,
     fs::{self, DirBuilder, OpenOptions},
     io::Read,
@@ -25,6 +26,10 @@ pub struct GitFile {
     pub path: String,
     pub staged: char,
     pub unstaged: char,
+    pub staged_additions: usize,
+    pub staged_deletions: usize,
+    pub unstaged_additions: usize,
+    pub unstaged_deletions: usize,
 }
 
 impl GitFile {
@@ -322,6 +327,8 @@ pub fn switch_branch(project: &Project, scope: Option<&Path>, name: &str) -> Res
 }
 
 fn files(dir: &Path) -> Result<Vec<GitFile>> {
+    let staged_stats = numstat(dir, true)?;
+    let unstaged_stats = numstat(dir, false)?;
     Ok(git(
         dir,
         &[
@@ -342,9 +349,34 @@ fn files(dir: &Path) -> Result<Vec<GitFile>> {
             path: fields.as_str().into(),
             staged,
             unstaged,
+            staged_additions: staged_stats.get(fields.as_str()).map_or(0, |stats| stats.0),
+            staged_deletions: staged_stats.get(fields.as_str()).map_or(0, |stats| stats.1),
+            unstaged_additions: unstaged_stats
+                .get(fields.as_str())
+                .map_or(0, |stats| stats.0),
+            unstaged_deletions: unstaged_stats
+                .get(fields.as_str())
+                .map_or(0, |stats| stats.1),
         })
     })
     .collect())
+}
+
+fn numstat(dir: &Path, staged: bool) -> Result<HashMap<String, (usize, usize)>> {
+    let mut args = vec!["diff", "--numstat", "--no-renames"];
+    if staged {
+        args.push("--cached");
+    }
+    args.push("--");
+    Ok(git(dir, &args)?
+        .lines()
+        .filter_map(|line| {
+            let mut fields = line.splitn(3, '\t');
+            let additions = fields.next()?.parse().ok()?;
+            let deletions = fields.next()?.parse().ok()?;
+            Some((fields.next()?.to_owned(), (additions, deletions)))
+        })
+        .collect())
 }
 
 pub fn create_worktree(project: &Project, data: &Path, name: &str, base: &str) -> Result<PathBuf> {
