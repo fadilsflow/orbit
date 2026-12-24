@@ -5,8 +5,14 @@ mod dialogs;
 mod panels;
 mod terminal;
 
+const INSPECTOR_DEFAULT_WIDTH: f32 = 360.0;
+const INSPECTOR_MIN_WIDTH: f32 = 220.0;
+const INSPECTOR_MAX_WIDTH: f32 = 560.0;
+
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
+    io::Read,
+    os::unix::fs::OpenOptionsExt,
     path::PathBuf,
     sync::mpsc::{self, Sender},
     time::{Duration, Instant},
@@ -42,6 +48,23 @@ enum View {
     Control,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum InspectorPanel {
+    Explorer,
+    #[default]
+    Git,
+    Tasks,
+}
+
+#[derive(Clone)]
+struct FileTab {
+    id: String,
+    title: String,
+    content: String,
+    language: String,
+    diff: bool,
+}
+
 type Operation = Box<dyn FnOnce(&mut Workspace) -> Result<Update> + Send>;
 
 enum Request {
@@ -58,6 +81,12 @@ struct State {
     split_extent: HashMap<String, f32>,
     sidebar_pane: PaneState,
     git_pane: PaneState,
+    inspector_panel: InspectorPanel,
+    explorer_expanded: HashSet<PathBuf>,
+    explorer_search: TextEdit,
+    file_tabs: Vec<FileTab>,
+    active_file_tab: Option<String>,
+    git_commit_message: TextEdit,
     panes_initialized: bool,
 
     data: Data,
@@ -105,7 +134,9 @@ impl State {
             let preferences = &data.preferences;
             if !self.panes_initialized {
                 self.sidebar_pane = PaneState::new(preferences.sidebar_width).range(220.0, 410.0);
-                self.git_pane = PaneState::new(288.0).range(200.0, 500.0).collapsed();
+                self.git_pane = PaneState::new(INSPECTOR_DEFAULT_WIDTH)
+                    .range(INSPECTOR_MIN_WIDTH, INSPECTOR_MAX_WIDTH)
+                    .collapsed();
                 self.panes_initialized = true;
             }
             if old_preferences.sidebar_collapsed != preferences.sidebar_collapsed {
@@ -204,6 +235,12 @@ impl State {
             self.diff_model.set_files(rune_kit::diff::parse(&diff.1));
             self.diff = Some(diff);
         }
+        if let Some((id, title, content, language, diff)) = update.preview {
+            self.open_preview(id, title, content, language, diff);
+        }
+        if update.committed {
+            self.git_commit_message = TextEdit::new("");
+        }
         if let Some(message) = update.message {
             self.notice = Some(message);
         }
@@ -242,6 +279,7 @@ impl State {
     }
 
     fn open_new_session(&mut self) {
+        self.active_file_tab = None;
         self.set_view(View::Terminal);
         self.open_palette();
     }
@@ -356,11 +394,13 @@ impl State {
     }
 
     fn show_session(&mut self, id: String) {
+        self.active_file_tab = None;
         self.set_view(View::Terminal);
         self.request(move |core| core.show_session(&id));
     }
 
     fn choose_tab(&mut self, id: &str, tx: &mut Tx) {
+        self.active_file_tab = None;
         self.previous_tab = self.layout.tabs.as_ref().map(|tabs| tabs.active_id.clone());
         self.maximized = None;
         self.layout.activate(id);
@@ -371,35 +411,216 @@ impl State {
         }
     }
 
-    fn shift_tab(&mut self, direction: isize, tx: &mut Tx) {
-        let tabs = self.layout.all_tabs();
-        if let Some(selected) = &self.layout.tabs
-            && !tabs.is_empty()
+    fn open_preview(
+        &mut self,
+        id: String,
+        title: String,
+        content: String,
+        language: String,
+        diff: bool,
+    ) {
+        if diff {
+            self.diff_model.set_files(rune_kit::diff::parse(&content));
+        }
+        if let Some(tab) = self.file_tabs.iter_mut().find(|tab| tab.id == id) {
+            tab.title = title;
+            tab.content = content;
+            tab.language = language;
+            tab.diff = diff;
+        } else {
+            self.file_tabs.push(FileTab {
+                id: id.clone(),
+                title,
+                content,
+                language,
+                diff,
+            });
+        }
+        self.active_file_tab = Some(id);
+        self.notice = None;
+        self.set_view(View::Terminal);
+    }
+
+    fn open_file(&mut self, path: PathBuf) {
+        let Some(scope) = self.scope.as_ref() else {
+            self.notice = Some("Select a project before opening files".into());
+            return;
+        };
+        let Some(project) = self
+            .data
+            .projects
+            .iter()
+            .find(|project| project.id == scope.project)
+        else {
+            self.notice = Some("The selected project is unavailable".into());
+            return;
+        };
+        let root = scope.worktree.as_deref().unwrap_or(&project.path);
+        let root = match root.canonicalize() {
+            Ok(root) => root,
+            Err(error) => {
+                self.notice = Some(format!("Cannot open project folder: {error}"));
+                return;
+            }
+        };
+        let path = match path.canonicalize() {
+            Ok(path) if path.starts_with(&root) => path,
+            Ok(_) => {
+                self.notice = Some("This path is outside the selected project".into());
+                return;
+            }
+            Err(error) => {
+                self.notice = Some(format!("Cannot open file: {error}"));
+                return;
+            }
+        };
+        match std::fs::metadata(&path) {
+            Ok(metadata) if !metadata.is_file() => {
+                self.notice = Some("Select a regular file to preview".into());
+                return;
+            }
+            Ok(metadata) if metadata.len() > 1024 * 1024 => {
+                self.notice = Some("File preview is limited to 1 MiB".into());
+                return;
+            }
+            Ok(_) => {}
+            Err(error) => {
+                self.notice = Some(format!("Cannot inspect file: {error}"));
+                return;
+            }
+        }
+        let file = match std::fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+            .open(&path)
         {
-            let index = (selected.active_index as isize + direction).rem_euclid(tabs.len() as isize)
-                as usize;
-            self.choose_tab(&tabs[index].id, tx);
+            Ok(file) => file,
+            Err(error) => {
+                self.notice = Some(format!("Cannot open file: {error}"));
+                return;
+            }
+        };
+        let mut bytes = Vec::new();
+        if let Err(error) = file.take(1024 * 1024 + 1).read_to_end(&mut bytes) {
+            self.notice = Some(format!("Cannot read file: {error}"));
+            return;
+        }
+        if bytes.len() > 1024 * 1024 {
+            self.notice = Some("File preview is limited to 1 MiB".into());
+            return;
+        }
+        if bytes.contains(&0) {
+            self.notice = Some("This file is binary".into());
+            return;
+        }
+        let content = match String::from_utf8(bytes) {
+            Ok(content) => content,
+            Err(_) => {
+                self.notice = Some("This file is not UTF-8 text".into());
+                return;
+            }
+        };
+        let title = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or("File")
+            .to_owned();
+        let language = path
+            .extension()
+            .and_then(|extension| extension.to_str())
+            .unwrap_or("")
+            .to_owned();
+        self.open_preview(
+            format!("file:{}", path.display()),
+            title,
+            content,
+            language,
+            false,
+        );
+    }
+
+    fn close_file_tab(&mut self, id: &str) {
+        self.file_tabs.retain(|tab| tab.id != id);
+        if self.active_file_tab.as_deref() == Some(id) {
+            self.active_file_tab = None;
         }
     }
 
-    fn select_tab(&mut self, index: usize, tx: &mut Tx) {
-        let tabs = self.layout.all_tabs();
-        if tabs.len() < 2 {
+    fn shift_tab(&mut self, direction: isize, tx: &mut Tx) {
+        let session_tabs = self.layout.all_tabs();
+        let tab_count = session_tabs.len() + self.file_tabs.len();
+        if tab_count == 0 {
             return;
         }
-        let Some(tab) = tabs.get(index) else {
+        let active_index = self
+            .active_file_tab
+            .as_ref()
+            .and_then(|active| {
+                self.file_tabs
+                    .iter()
+                    .position(|tab| &tab.id == active)
+                    .map(|index| session_tabs.len() + index)
+            })
+            .or_else(|| {
+                let active = self
+                    .layout
+                    .tabs
+                    .as_ref()
+                    .map(|tabs| tabs.active_id.as_str())
+                    .or_else(|| session_tabs.first().map(|tab| tab.id.as_str()))?;
+                session_tabs.iter().position(|tab| tab.id == active)
+            })
+            .unwrap_or(0);
+        let index = (active_index as isize + direction).rem_euclid(tab_count as isize) as usize;
+        self.activate_workspace_tab(index, &session_tabs, tx);
+    }
+
+    fn select_tab(&mut self, index: usize, tx: &mut Tx) {
+        let session_tabs = self.layout.all_tabs();
+        self.activate_workspace_tab(index, &session_tabs, tx);
+    }
+
+    fn activate_workspace_tab(
+        &mut self,
+        index: usize,
+        session_tabs: &[crate::layout::Tab],
+        tx: &mut Tx,
+    ) {
+        if let Some(tab) = session_tabs.get(index) {
+            if self
+                .layout
+                .tabs
+                .as_ref()
+                .is_some_and(|tabs| tabs.active_id == tab.id)
+                && self.active_file_tab.is_none()
+            {
+                return;
+            }
+            self.choose_tab(&tab.id, tx);
+            return;
+        }
+        let Some(tab) = self.file_tabs.get(index.saturating_sub(session_tabs.len())) else {
             return;
         };
-        if self
-            .layout
-            .tabs
-            .as_ref()
-            .is_some_and(|tabs| tabs.active_id == tab.id)
-        {
+        let id = tab.id.clone();
+        let diff_content = tab.diff.then(|| tab.content.clone());
+        if self.active_file_tab.as_deref() == Some(&id) {
             return;
         }
-        let id = tab.id.clone();
-        self.choose_tab(&id, tx);
+        self.active_file_tab = Some(id);
+        self.maximized = None;
+        self.set_view(View::Terminal);
+        if let Some(content) = diff_content {
+            self.diff_model.set_files(rune_kit::diff::parse(&content));
+        }
+    }
+
+    fn shift_tab_or_pane(&mut self, direction: isize, tx: &mut Tx) {
+        if self.file_tabs.is_empty() {
+            self.shift_pane(direction, tx);
+        } else {
+            self.shift_tab(direction, tx);
+        }
     }
 
     fn zoom(&mut self, step: i32) {
@@ -601,6 +822,8 @@ fn is_empty(update: &Update) -> bool {
         && update.detail.is_none()
         && update.selected_task.is_none()
         && update.diff.is_none()
+        && update.preview.is_none()
+        && !update.committed
         && update.exits.is_empty()
         && !update.cleared_history
         && !update.reset_scope
@@ -652,7 +875,9 @@ pub fn run(root: PathBuf) {
         let mut state = State {
             handle: Some(handle.clone()),
             sidebar_pane: PaneState::new(288.0).range(220.0, 410.0),
-            git_pane: PaneState::new(288.0).range(200.0, 500.0).collapsed(),
+            git_pane: PaneState::new(INSPECTOR_DEFAULT_WIDTH)
+                .range(INSPECTOR_MIN_WIDTH, INSPECTOR_MAX_WIDTH)
+                .collapsed(),
             ..State::default()
         };
         match service(root, handle) {
@@ -713,6 +938,16 @@ fn view(state: &State, cx: &mut Cx<State>) -> El {
     if !state.panes_initialized {
         sidebar_pane.set_open(!state.data.preferences.sidebar_collapsed);
     }
+    let mut inspector_pane = if state.panes_initialized {
+        state.git_pane
+    } else {
+        PaneState::new(INSPECTOR_DEFAULT_WIDTH)
+            .range(INSPECTOR_MIN_WIDTH, INSPECTOR_MAX_WIDTH)
+            .collapsed()
+    };
+    if !state.panes_initialized {
+        inspector_pane.set_open(state.data.preferences.git_open);
+    }
     if state.view == View::Settings {
         sidebar_pane.set_open(true);
     }
@@ -760,7 +995,7 @@ fn view(state: &State, cx: &mut Cx<State>) -> El {
     }
     main = main.child(
         match state.view {
-            View::Terminal => terminal::workspace(state, &palette, &kit, cx.is_reduced_motion()),
+            View::Terminal => terminal::workspace(state, &palette, &kit),
             View::Tasks => panels::tasks(state, &palette, &kit, compact),
             View::Settings => panels::settings(state, &palette, &kit),
             View::Control => panels::control(state, &palette, &kit),
@@ -789,7 +1024,21 @@ fn view(state: &State, cx: &mut Cx<State>) -> El {
             sidebar_content,
         )
         .on_sidebar_width_change(|s: &mut State, width| s.set_sidebar_width(width))
+        .inspector(
+            &inspector_pane,
+            |s: &mut State| &mut s.git_pane,
+            panels::inspector::inspector(state, &palette, &kit).key("workspace-inspector-slot"),
+        )
+        .on_inspector_width_change(|s: &mut State, width| s.git_pane.set_width(width))
         .build(&kit);
+    let shell = row()
+        .key("orbit-shell-with-activity-rail")
+        .w_full()
+        .h_full()
+        .min_w(0.0)
+        .min_h(0.0)
+        .child(shell.grow(1.0).min_w(0.0).min_h(0.0))
+        .child(panels::inspector::activity_rail(state, &palette, &kit));
     let mut root = col()
         .key("orbit-window")
         .w_full()
@@ -884,8 +1133,8 @@ fn shortcut(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
             }),
             ..Launch::default()
         }),
-        "nextPane" => s.shift_pane(1, tx),
-        "previousPane" => s.shift_pane(-1, tx),
+        "nextPane" => s.shift_tab_or_pane(1, tx),
+        "previousPane" => s.shift_tab_or_pane(-1, tx),
         "nextTab" => s.shift_tab(1, tx),
         "previousTab" => s.shift_tab(-1, tx),
         "selectTab1" => s.select_tab(0, tx),

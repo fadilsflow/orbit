@@ -502,46 +502,6 @@ fn project_menu(project: &Project, anchor: impl Into<rune::PopupAnchor>, tx: &mu
     );
 }
 
-pub(in crate::ui) fn toolbar_menu(_: &mut State, tx: &mut Tx) {
-    tx.popup_menu(
-        PopupMenu::picker(
-            [
-                ("worktree", "New worktree"),
-                ("tab+", "Increase tab text"),
-                ("tab-", "Decrease tab text"),
-                ("global+", "Increase terminal text"),
-                ("global-", "Decrease terminal text"),
-                ("reset", "Reset terminal zoom"),
-                ("close-exited", "Close exited panes"),
-            ],
-            "",
-        ),
-        "workspace-menu",
-        |s: &mut State, action, _| match action {
-            Some("worktree") => s.dialog = Some(Dialog::new(Form::Worktree, &["", "HEAD"])),
-            Some("tab+" | "tab-") => {
-                if let Some(tabs) = &s.layout.tabs {
-                    *s.tab_zoom.entry(tabs.active_id.clone()).or_default() +=
-                        if action == Some("tab+") { 1.0 } else { -1.0 };
-                }
-            }
-            Some("global+") => s.page_zoom += 1.0,
-            Some("global-") => s.page_zoom -= 1.0,
-            Some("close-exited") => {
-                if let Some(scope) = s.scope.clone() {
-                    s.request(move |core| core.close_exited(scope));
-                }
-            }
-            Some("reset") => {
-                s.page_zoom = 0.0;
-                s.tab_zoom.clear();
-                s.pane_zoom.clear();
-            }
-            _ => {}
-        },
-    );
-}
-
 #[cfg(all(test, feature = "diagnostics"))]
 mod tests {
     use super::*;
@@ -800,8 +760,11 @@ mod tests {
     fn rune_split_sidebar_close_and_git_inspector_open_animate() {
         let state = State {
             sidebar_pane: rune_kit::shell::PaneState::new(288.0).range(220.0, 410.0),
-            git_pane: rune_kit::shell::PaneState::new(288.0)
-                .range(200.0, 500.0)
+            git_pane: rune_kit::shell::PaneState::new(crate::ui::INSPECTOR_DEFAULT_WIDTH)
+                .range(
+                    crate::ui::INSPECTOR_MIN_WIDTH,
+                    crate::ui::INSPECTOR_MAX_WIDTH,
+                )
                 .collapsed(),
             panes_initialized: true,
             ..State::default()
@@ -831,14 +794,14 @@ mod tests {
         };
 
         assert_eq!(width(&rt, "orbit-sidebar-pane"), 288.0);
-        assert_eq!(width(&rt, "git-inspector-pane"), 0.0);
+        assert_eq!(width(&rt, "orbit-inspector-pane"), 0.0);
 
         click(&mut rt, "sidebar-toggle");
         let sidebar_width = width(&rt, "orbit-sidebar-pane");
         assert!(sidebar_width > 0.0 && sidebar_width < 288.0);
 
-        click(&mut rt, "git-toggle");
-        let inspector_width = width(&rt, "git-inspector-pane");
-        assert!(inspector_width > 0.0 && inspector_width < 288.0);
+        click(&mut rt, "inspector-Git");
+        let inspector_width = width(&rt, "orbit-inspector-pane");
+        assert!(inspector_width > 0.0 && inspector_width < crate::ui::INSPECTOR_DEFAULT_WIDTH);
     }
 }

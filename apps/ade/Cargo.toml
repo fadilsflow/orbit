@@ -32,6 +32,7 @@ rune = { git = "https://github.com/anomalyco/rune", rev = "bbd2d2432eeae3c1081cb
   "woff2",
 ] }
 rune-kit = { git = "https://github.com/anomalyco/rune", rev = "bbd2d2432eeae3c1081cb51c5b8acb3039dd6b9c", default-features = false, features = [
+  "code-editor",
   "markdown",
   "shell-layout",
 ] }

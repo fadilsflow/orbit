@@ -1,25 +1,26 @@
 use super::*;
 use design::{badge, divider_h, icons, small_action};
-use rune_kit::{BadgeVariant, diff::DiffView, shell::SidebarRow};
+use rune::{PopupItem, PopupMenu};
+use rune_kit::{
+    BadgeVariant, Button, ButtonVariant, ControlSize, IconButtonVariant, TextArea, diff::DiffView,
+    shell::SidebarRow,
+};
 
 fn worktrees(status: &git::Status, scope: &Scope, p: &Palette, k: &Kit) -> El {
     let mut section = col()
         .w_full()
         .gap(4.0)
         .child(label("Worktrees", 11.5, 640.0, p.ink).px(4.0).py(4.0));
-    for tree in &status.worktrees {
+    for tree in status.worktrees.iter().filter(|tree| !tree.primary) {
         let path = tree.path.clone();
-        let name = if tree.primary {
-            "Main checkout"
-        } else {
-            tree.branch
-                .as_deref()
-                .or_else(|| path.file_name().and_then(|name| name.to_str()))
-                .unwrap_or("Detached checkout")
-        };
+        let name = tree
+            .branch
+            .as_deref()
+            .or_else(|| path.file_name().and_then(|name| name.to_str()))
+            .unwrap_or("Detached checkout");
         let checkout = Scope {
             project: scope.project.clone(),
-            worktree: (!tree.primary).then(|| path.clone()),
+            worktree: Some(path.clone()),
         };
         let mut entry = row().w_full().center_y().gap(3.0).child(
             SidebarRow::new(name)
@@ -31,7 +32,7 @@ fn worktrees(status: &git::Status, scope: &Scope, p: &Palette, k: &Kit) -> El {
                 .grow(1.0)
                 .min_w(0.0),
         );
-        if !tree.primary && !tree.locked {
+        if !tree.locked {
             entry = entry.child(small_action(
                 k,
                 &icons::TRASH,
@@ -44,7 +45,174 @@ fn worktrees(status: &git::Status, scope: &Scope, p: &Palette, k: &Kit) -> El {
     section.child(divider_h(k))
 }
 
+#[derive(Clone, Copy)]
+enum GitAction {
+    Fetch,
+    StageAll,
+}
+
+fn run_git_action(s: &mut State, action: GitAction) {
+    let Some(scope) = s.scope.clone() else {
+        return;
+    };
+    s.request(move |core| {
+        let project = core.store.project(&scope.project)?;
+        match action {
+            GitAction::Fetch => git::fetch(&project, scope.worktree.as_deref())?,
+            GitAction::StageAll => git::stage_all(&project, scope.worktree.as_deref())?,
+        }
+        core.git(scope)
+    });
+}
+
+fn git_action_group(staged_count: usize, scope: Scope, message: String, k: &Kit) -> El {
+    let committing = staged_count > 0;
+    let primary = if committing {
+        Button::new("Commit")
+            .icon(&icons::CHECKLIST)
+            .variant(ButtonVariant::Submit)
+            .control_size(ControlSize::Small)
+            .disabled(message.is_empty())
+            .on_press(move |s: &mut State, _: &mut Tx| {
+                let scope = scope.clone();
+                let message = message.clone();
+                s.request(move |core| {
+                    let project = core.store.project(&scope.project)?;
+                    git::commit(&project, scope.worktree.as_deref(), &message)?;
+                    let mut update = core.git(scope)?;
+                    update.committed = true;
+                    Ok(update)
+                });
+            })
+            .build(k)
+            .key("git-commit")
+            .grow(1.0)
+    } else {
+        Button::new("Stage All")
+            .icon(&icons::PLUS)
+            .variant(ButtonVariant::Outline)
+            .control_size(ControlSize::Small)
+            .on_press(|s: &mut State, _: &mut Tx| run_git_action(s, GitAction::StageAll))
+            .build(k)
+            .key("git-stage-all")
+            .grow(1.0)
+    };
+    let dropdown = design::icon_control(&icons::CHEVRON_DOWN, "More Git actions")
+        .variant(if committing {
+            IconButtonVariant::Submit
+        } else {
+            IconButtonVariant::Outline
+        })
+        .side(20.0)
+        .on_press(|s: &mut State, tx: &mut Tx| show_git_actions(s, tx))
+        .build(k)
+        .key("git-action-menu");
+    row()
+        .key("git-action-group")
+        .w_full()
+        .center_y()
+        .gap(2.0)
+        .child(primary)
+        .child(dropdown)
+}
+
+fn show_git_actions(s: &mut State, tx: &mut Tx) {
+    let mut menu = PopupMenu::new()
+        .item(PopupItem::new("refresh", "Refresh changes").symbol("arrow.clockwise"));
+    if s.git.as_ref().is_some_and(|status| status.repository) {
+        menu = menu
+            .item(PopupItem::new("fetch", "Fetch from remote").symbol("arrow.down"))
+            .item(PopupItem::new("stage-all", "Stage all changes").symbol("plus"));
+    }
+    menu = menu.item(PopupItem::new("reveal", "Reveal project in Finder").symbol("folder"));
+    tx.popup_menu(
+        menu,
+        "git-action-menu",
+        |s: &mut State, picked, _| match picked {
+            Some("refresh") => s.refresh_git(),
+            Some("fetch") => run_git_action(s, GitAction::Fetch),
+            Some("stage-all") => run_git_action(s, GitAction::StageAll),
+            Some("reveal") => {
+                if let Some(path) = s.scope.as_ref().and_then(|scope| {
+                    s.data
+                        .projects
+                        .iter()
+                        .find(|project| project.id == scope.project)
+                        .map(|project| {
+                            scope
+                                .worktree
+                                .as_deref()
+                                .unwrap_or(&project.path)
+                                .to_path_buf()
+                        })
+                }) {
+                    match std::process::Command::new("open").arg(path).spawn() {
+                        Ok(_) => s.notice = None,
+                        Err(error) => s.notice = Some(format!("Cannot reveal project: {error}")),
+                    }
+                }
+            }
+            _ => {}
+        },
+    );
+}
+
+fn show_branch_picker(s: &mut State, tx: &mut Tx) {
+    let Some(status) = s.git.as_ref() else {
+        return;
+    };
+    let Some(current) = status.branch.as_deref() else {
+        return;
+    };
+    let scope = s.scope.clone();
+    let menu = PopupMenu::new().items(status.branches.iter().map(|branch| {
+        PopupItem::new(branch.clone(), branch)
+            .symbol("arrow.triangle.branch")
+            .checked(branch == current)
+    }));
+    tx.popup_menu(
+        menu,
+        "git-branch-select",
+        move |s: &mut State, picked, _| {
+            let Some(branch) = picked.map(str::to_owned) else {
+                return;
+            };
+            let Some(scope) = scope.clone() else {
+                return;
+            };
+            if s.git.as_ref().and_then(|status| status.branch.as_deref()) == Some(&branch) {
+                return;
+            }
+            s.request(move |core| {
+                let project = core.store.project(&scope.project)?;
+                git::switch_branch(&project, scope.worktree.as_deref(), &branch)?;
+                core.git(scope)
+            });
+        },
+    );
+}
+
 pub(in crate::ui) fn git_drawer(s: &State, p: &Palette, k: &Kit) -> El {
+    let mut header = row()
+        .center_y()
+        .gap(6.0)
+        .w_full()
+        .child(label("Source Control", 13.0, 640.0, p.ink).grow(1.0));
+    if let Some(branch) = s.git.as_ref().and_then(|status| status.branch.as_deref()) {
+        header = header.child(
+            Button::new(branch)
+                .icon(&icons::BRANCH)
+                .trailing(rune::icon(&icons::CHEVRON_DOWN, 11.0).color(p.quiet))
+                .variant(ButtonVariant::Ghost)
+                .control_size(ControlSize::Small)
+                .on_press(|s: &mut State, tx: &mut Tx| show_branch_picker(s, tx))
+                .build(k)
+                .key("git-branch-select"),
+        );
+    }
+    header = header.child(small_action(k, &icons::CLOSE, "Close Git panel", |s, _| {
+        s.set_git_open(false)
+    }));
     let mut content = col()
         .key("git-drawer")
         .w_full()
@@ -53,25 +221,7 @@ pub(in crate::ui) fn git_drawer(s: &State, p: &Palette, k: &Kit) -> El {
         .border_sides([0.0, 0.0, 0.0, 1.0], p.rule)
         .gap(8.0)
         .padding(11.0);
-    content = content
-        .child(
-            row()
-                .center_y()
-                .gap(5.0)
-                .w_full()
-                .child(design::mark(&icons::BRANCH, p.accent))
-                .child(label("Git changes", 13.0, 640.0, p.ink).grow(1.0))
-                .child(small_action(
-                    k,
-                    &icons::REFRESH,
-                    "Refresh Git changes",
-                    |s, _| s.refresh_git(),
-                ))
-                .child(small_action(k, &icons::CLOSE, "Close Git", |s, _| {
-                    s.set_git_open(false)
-                })),
-        )
-        .child(divider_h(k));
+    content = content.child(header).child(divider_h(k));
     if let Some((path, _)) = &s.diff {
         content = content.child(
             row()
@@ -105,7 +255,51 @@ pub(in crate::ui) fn git_drawer(s: &State, p: &Palette, k: &Kit) -> El {
     }
     let mut files = col().w_full().gap(4.0);
     if let (Some(status), Some(scope)) = (&s.git, &s.scope) {
-        if !status.worktrees.is_empty() {
+        let staged_count = status
+            .files
+            .iter()
+            .filter(|file| !matches!(file.staged, ' ' | '?'))
+            .count();
+        let unstaged_count = status
+            .files
+            .iter()
+            .filter(|file| file.unstaged != ' ' || file.staged == '?')
+            .count();
+        if !status.repository {
+            files = files.child(
+                label("This folder is not a Git repository.", 12.0, 440.0, p.quiet)
+                    .px(6.0)
+                    .py(8.0),
+            );
+        } else if staged_count > 0 || unstaged_count > 0 {
+            let scope_commit = scope.clone();
+            let message = s.git_commit_message.text.trim().to_owned();
+            files = files.child(
+                col()
+                    .w_full()
+                    .gap(6.0)
+                    .child(
+                        TextArea::new(&s.git_commit_message)
+                            .label("Commit message")
+                            .placeholder("Message")
+                            .rows(3)
+                            .width(None)
+                            .max_height(128.0)
+                            .return_inserts_newline(true)
+                            .on_edit(|s: &mut State| &mut s.git_commit_message)
+                            .build(k)
+                            .key("git-commit-message"),
+                    )
+                    .child(git_action_group(staged_count, scope_commit, message, k)),
+            );
+        } else {
+            files = files.child(
+                label("Working tree clean", 12.0, 520.0, p.quiet)
+                    .px(6.0)
+                    .py(8.0),
+            );
+        }
+        if status.worktrees.iter().any(|tree| !tree.primary) {
             files = files.child(worktrees(status, scope, p, k));
         }
         for (heading, staged) in [("Staged", true), ("Changes", false)] {
@@ -116,7 +310,7 @@ pub(in crate::ui) fn git_drawer(s: &State, p: &Palette, k: &Kit) -> El {
                     if staged {
                         !matches!(file.staged, ' ' | '?')
                     } else {
-                        file.unstaged != ' '
+                        file.unstaged != ' ' || file.staged == '?'
                     }
                 })
                 .collect();
@@ -178,7 +372,13 @@ pub(in crate::ui) fn git_drawer(s: &State, p: &Palette, k: &Kit) -> El {
                                             staged,
                                         )?;
                                         Ok(Update {
-                                            diff: Some((path, diff)),
+                                            preview: Some((
+                                                format!("diff:{staged}:{path}"),
+                                                path,
+                                                diff,
+                                                "diff".into(),
+                                                true,
+                                            )),
                                             ..Update::default()
                                         })
                                     });

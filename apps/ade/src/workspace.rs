@@ -43,6 +43,8 @@ pub struct Update {
     pub detail: Option<(String, TaskDetail)>,
     pub selected_task: Option<String>,
     pub diff: Option<(String, String)>,
+    pub preview: Option<(String, String, String, String, bool)>,
+    pub committed: bool,
     pub focus: Option<String>,
     pub exits: Vec<String>,
     pub cleared_history: bool,

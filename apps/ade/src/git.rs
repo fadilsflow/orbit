@@ -31,6 +31,7 @@ pub struct GitFile {
 pub struct Status {
     pub repository: bool,
     pub branch: Option<String>,
+    pub branches: Vec<String>,
     pub files: Vec<GitFile>,
     pub worktrees: Vec<Worktree>,
 }
@@ -182,9 +183,30 @@ pub fn status(project: &Project, scope: Option<&Path>) -> Result<Status> {
     Ok(Status {
         repository: true,
         branch: branch(&dir)?,
+        branches: branches(&dir)?,
         files: files(&dir)?,
         worktrees: worktrees(&project.path)?,
     })
+}
+
+pub fn branches(dir: &Path) -> Result<Vec<String>> {
+    let raw = git(dir, &["branch", "--format=%(refname:short)"])?;
+    Ok(raw
+        .lines()
+        .map(str::trim)
+        .filter(|branch| !branch.is_empty())
+        .map(str::to_owned)
+        .collect())
+}
+
+pub fn switch_branch(project: &Project, scope: Option<&Path>, name: &str) -> Result<()> {
+    let dir = checkout(project, scope)?;
+    ensure!(
+        branches(&dir)?.iter().any(|branch| branch == name),
+        "Branch is unavailable"
+    );
+    git(&dir, &["switch", name])?;
+    Ok(())
 }
 
 fn files(dir: &Path) -> Result<Vec<GitFile>> {
@@ -338,6 +360,44 @@ pub fn stage(project: &Project, scope: Option<&Path>, path: &str, unstage: bool)
     } else {
         git(&dir, &["add", "--", path])?;
     }
+    Ok(())
+}
+
+pub fn stage_all(project: &Project, scope: Option<&Path>) -> Result<()> {
+    let dir = checkout(project, scope)?;
+    ensure!(
+        repo_at(&dir)?,
+        "The selected folder is not a Git repository"
+    );
+    git(&dir, &["add", "-A"])?;
+    Ok(())
+}
+
+pub fn fetch(project: &Project, scope: Option<&Path>) -> Result<()> {
+    let dir = checkout(project, scope)?;
+    ensure!(
+        repo_at(&dir)?,
+        "The selected folder is not a Git repository"
+    );
+    git(&dir, &["fetch", "--prune"])?;
+    Ok(())
+}
+
+pub fn commit(project: &Project, scope: Option<&Path>, message: &str) -> Result<()> {
+    let message = message.trim();
+    ensure!(!message.is_empty(), "Enter a commit message");
+    let dir = checkout(project, scope)?;
+    ensure!(
+        repo_at(&dir)?,
+        "The selected folder is not a Git repository"
+    );
+    ensure!(
+        files(&dir)?
+            .iter()
+            .any(|file| !matches!(file.staged, ' ' | '?')),
+        "Stage at least one change before committing"
+    );
+    git(&dir, &["commit", "-m", message])?;
     Ok(())
 }
 

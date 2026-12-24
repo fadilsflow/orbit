@@ -1,6 +1,5 @@
 use super::*;
-use design::{icon_button, icon_control, icons, mark};
-use rune_kit::{Badge, BadgeVariant};
+use design::{icon_control, icons, mark};
 
 /// Compact unified header inside the main workspace (right side of the Orca shell).
 /// Terminal view embeds the tab strip directly here so there is no stacked double header.
@@ -76,42 +75,6 @@ pub(super) fn main_header(
                 .min_w(0.0)
                 .h_full(),
         );
-        let dirty_count = s.git.as_ref().map_or(0, |git| git.files.len());
-        let git_btn = icon_control(&icons::LAYOUT_RIGHT, "Git changes (⌘L)")
-            .shortcut("cmd+l")
-            .pressed(s.git_is_open())
-            .on_press(|s: &mut State| {
-                s.refresh_git();
-                s.set_git_open(!s.git_is_open());
-            })
-            .build(k)
-            .key("git-toggle");
-        header = header
-            .child(
-                icon_button(
-                    k,
-                    &icons::OUTLINE_DOTS,
-                    "Workspace actions",
-                    panels::toolbar_menu,
-                )
-                .key("workspace-menu"),
-            )
-            .child(if dirty_count > 0 && !compact {
-                row()
-                    .key("git-toggle-wrap")
-                    .center_y()
-                    .gap(2.0)
-                    .child(git_btn)
-                    .child(
-                        Badge::new(dirty_count.to_string())
-                            .variant(BadgeVariant::Warning)
-                            .mono()
-                            .non_live()
-                            .build(k),
-                    )
-            } else {
-                git_btn
-            });
     } else {
         let (title_icon, title_text) = match s.view {
             View::Tasks => (&icons::CHECKLIST, "Tasks"),

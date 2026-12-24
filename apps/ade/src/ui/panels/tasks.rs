@@ -448,7 +448,7 @@ fn task_card(task: &Task, p: &Palette, k: &Kit, board: bool, selected: bool) -> 
     }
 }
 
-fn select_task(s: &mut State, id: String) {
+pub(super) fn select_task(s: &mut State, id: String) {
     s.current_task = Some(id.clone());
     s.request(move |core| {
         Ok(Update {

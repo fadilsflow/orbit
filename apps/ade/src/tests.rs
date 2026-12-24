@@ -495,6 +495,12 @@ fn git_checks_worktree_scope_and_operates_on_literal_names() -> Result<()> {
     git_cmd(&outside, &["init", "-q"])?;
     let store = Store::open(root.path())?;
     let project = store.project(&store.add_project(&repo)?)?;
+    let initial_status = git::status(&project, None)?;
+    assert!(initial_status.repository);
+    assert_eq!(
+        initial_status.branches,
+        [initial_status.branch.clone().unwrap()]
+    );
     assert!(git::checkout(&project, Some(&outside)).is_err());
     let name = "[literal].txt";
     fs::write(repo.join(name), "changed\n")?;
@@ -504,6 +510,31 @@ fn git_checks_worktree_scope_and_operates_on_literal_names() -> Result<()> {
     assert_eq!(git::status(&project, None)?.files[0].staged, 'A');
     git::stage(&project, None, name, true)?;
     assert_eq!(git::status(&project, None)?.files[0].staged, '?');
+    git::stage_all(&project, None)?;
+    assert_eq!(git::status(&project, None)?.files[0].staged, 'A');
+    assert!(git::commit(&project, None, "  Add literal file  ").is_ok());
+    assert!(git::status(&project, None)?.files.is_empty());
+    assert!(git::commit(&project, None, "").is_err());
+    git_cmd(&repo, &["branch", "feature/sidebar"])?;
+    git::switch_branch(&project, None, "feature/sidebar")?;
+    assert_eq!(
+        git::status(&project, None)?.branch.as_deref(),
+        Some("feature/sidebar")
+    );
+    git::switch_branch(&project, None, initial_status.branch.as_deref().unwrap())?;
+    let remote = root.path().join("remote.git");
+    fs::create_dir(&remote)?;
+    git_cmd(&remote, &["init", "--bare", "-q"])?;
+    git_cmd(
+        &repo,
+        &[
+            "remote",
+            "add",
+            "origin",
+            remote.to_str().context("non-UTF8 path")?,
+        ],
+    )?;
+    git::fetch(&project, None)?;
     let path = git::create_worktree(&project, &store.root, "test-tree", "HEAD")?;
     assert_eq!(git::checkout(&project, Some(&path))?, path);
     git::remove_worktree(&project, &path, false)?;
@@ -818,7 +849,7 @@ fn agent_without_native_id_fails_visibly_and_keeps_snapshot() -> Result<()> {
     core.shutdown()?;
     let invocations = fs::read_to_string(&log)?
         .lines()
-        .filter(|line| *line == &native)
+        .filter(|line| *line == native)
         .count();
 
     let mut core = Workspace::open(root.path())?;
@@ -854,7 +885,7 @@ fn agent_without_native_id_fails_visibly_and_keeps_snapshot() -> Result<()> {
     );
     let after = fs::read_to_string(&log)?
         .lines()
-        .filter(|line| *line == &native)
+        .filter(|line| *line == native)
         .count();
     assert_eq!(after, invocations, "A fresh conversation was launched");
     core.shutdown()

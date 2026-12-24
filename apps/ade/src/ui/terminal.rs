@@ -3,13 +3,15 @@ mod menu;
 use std::{rc::Rc, sync::Arc};
 
 use rune::{
-    Color, El, GridRow, Ime, Key, KeyEvent, Phase, PopupMenu, TextStyle, Tx, col, el, grid, row,
+    Color, El, GridRow, Ime, Key, KeyEvent, Phase, PopupItem, PopupMenu, TextStyle, Tx, col, el,
+    grid, row,
 };
 
 use super::*;
 use crate::{domain::AgentState, layout::Node};
 use design::{divider_v, icon_control, icons, keycaps, mark, provider_glyph, small_action};
 use rune_kit::{Badge, BadgeVariant, KeybindVariant};
+use rune_kit::{CodeView, diff::DiffView};
 
 use menu::pane_session_menu;
 pub(super) use menu::sidebar_session_menu;
@@ -49,164 +51,204 @@ fn clip(element: El) -> El {
 pub(super) fn header_tabs(s: &State, p: &Palette, k: &Kit) -> El {
     let tabs = s.layout.all_tabs();
     let mut strip = row().key("terminal-tabs").h_full().center_y().gap(4.0);
-    if tabs.is_empty() {
-        let project = s.scope.as_ref().and_then(|scope| {
-            s.data
-                .projects
-                .iter()
-                .find(|project| project.id == scope.project)
-        });
-        let name = project.map_or("Terminal", |project| project.name.as_str());
-        return row()
-            .key("terminal-header-empty")
-            .role("tablist")
-            .label("Terminal tabs")
-            .h_full()
-            .center_y()
-            .gap(6.0)
-            .pl(4.0)
-            .child(mark(&icons::TERMINAL, p.quiet))
-            .child(label(name, 12.5, 580.0, p.ink_bright).truncate());
-    }
-    for tab in tabs {
-        let id = tab.id.clone();
-        let focused = tab.focus.as_deref().or_else(|| tab.root.ids().next());
-        let session =
-            focused.and_then(|id| s.data.sessions.iter().find(|session| session.id == id));
-        let name = tab
-            .title
-            .as_deref()
-            .or_else(|| session.map(|session| session.title.as_str()))
-            .unwrap_or("Terminal");
-        let selected = s
-            .layout
-            .tabs
-            .as_ref()
-            .is_none_or(|tabs| tabs.active_id == id);
-        let selected_id = id.clone();
-        let tab_drop = id.clone();
-        let pane_drop = focused.map(str::to_owned);
-        let rename = name.to_owned();
-        let rename_id = id.clone();
-        let close_id = id.clone();
-        let close_label = format!("Close tab {name}");
-        let pane_count = tab.root.ids().count();
-        let provider = session
-            .map(|session| provider_name(s, session))
-            .unwrap_or("shell");
-        let title = row()
-            .center_y()
-            .gap(6.0)
-            .min_w(0.0)
-            .shrink()
-            .child(provider_mark(
-                provider,
-                if selected { p.ink_bright } else { p.quiet },
-            ))
-            .child(
-                label(
-                    name,
-                    12.0,
-                    if selected { 580.0 } else { 460.0 },
-                    if selected { p.ink_bright } else { p.quiet },
-                )
-                .truncate()
-                .shrink(),
-            );
-        let mut content = row()
-            .center_y()
-            .gap(6.0)
-            .h_full()
-            .min_w(0.0)
-            .shrink()
-            .pl(9.0)
-            .pr(1.0)
-            .child(title);
-        if pane_count > 1 {
-            content = content.child(
-                Badge::new(pane_count.to_string())
-                    .variant(BadgeVariant::Subtle)
-                    .mono()
-                    .non_live()
-                    .build(k),
-            );
-        }
-        let select = rune_kit::headless::Button::new(content)
-            .label(name)
-            .pressed(selected)
-            .press_on_return(true)
-            .on_press(move |s: &mut State, tx: &mut Tx| s.choose_tab(&selected_id, tx))
-            .build()
-            .role("tab")
-            .a11y_selected(selected)
-            .key(format!("tab-select-{id}"))
-            .drag_payload(TabDrag(id.clone()));
-        let close = icon_control(&icons::CLOSE, &close_label)
-            .side(20.0)
-            .on_press(move |s: &mut State, _tx: &mut Tx| s.close_tab(&close_id))
-            .build(k)
-            .key(format!("tab-close-{id}"));
-        let close = if selected {
-            close
-        } else {
-            close.group_opacity(0.0, 1.0)
-        };
-        strip = strip.child(
-            row()
-                .key(format!("tab-{id}"))
+    if !tabs.is_empty() {
+        for tab in tabs {
+            let id = tab.id.clone();
+            let focused = tab.focus.as_deref().or_else(|| tab.root.ids().next());
+            let session =
+                focused.and_then(|id| s.data.sessions.iter().find(|session| session.id == id));
+            let name = tab
+                .title
+                .as_deref()
+                .or_else(|| session.map(|session| session.title.as_str()))
+                .unwrap_or("Terminal");
+            let selected = s.active_file_tab.is_none()
+                && s.layout
+                    .tabs
+                    .as_ref()
+                    .is_none_or(|tabs| tabs.active_id == id);
+            let selected_id = id.clone();
+            let tab_drop = id.clone();
+            let pane_drop = focused.map(str::to_owned);
+            let rename = name.to_owned();
+            let rename_id = id.clone();
+            let close_id = id.clone();
+            let close_label = format!("Close tab {name}");
+            let pane_count = tab.root.ids().count();
+            let provider = session
+                .map(|session| provider_name(s, session))
+                .unwrap_or("shell");
+            let title = row()
                 .center_y()
-                .gap(2.0)
-                .h(26.0)
-                .min_w(54.0)
-                .max_w(220.0)
-                .pr(2.0)
-                .radius(5.0)
-                .fill(if selected {
-                    p.selected
-                } else {
-                    Color::TRANSPARENT
-                })
-                .hover_fill(if selected { p.selected } else { p.hover })
-                .border(
-                    1.0,
-                    if selected {
-                        Color::srgb(if p.dark { 0x3c3c3c } else { 0xd0d4dc })
+                .gap(6.0)
+                .min_w(0.0)
+                .shrink()
+                .child(provider_mark(
+                    provider,
+                    if selected { p.ink_bright } else { p.quiet },
+                ))
+                .child(
+                    label(
+                        name,
+                        12.0,
+                        if selected { 580.0 } else { 460.0 },
+                        if selected { p.ink_bright } else { p.quiet },
+                    )
+                    .truncate()
+                    .shrink(),
+                );
+            let mut content = row()
+                .center_y()
+                .gap(6.0)
+                .h_full()
+                .min_w(0.0)
+                .shrink()
+                .pl(9.0)
+                .pr(1.0)
+                .child(title);
+            if pane_count > 1 {
+                content = content.child(
+                    Badge::new(pane_count.to_string())
+                        .variant(BadgeVariant::Subtle)
+                        .mono()
+                        .non_live()
+                        .build(k),
+                );
+            }
+            let select = rune_kit::headless::Button::new(content)
+                .label(name)
+                .pressed(selected)
+                .press_on_return(true)
+                .on_press(move |s: &mut State, tx: &mut Tx| s.choose_tab(&selected_id, tx))
+                .build()
+                .role("tab")
+                .a11y_selected(selected)
+                .key(format!("tab-select-{id}"))
+                .drag_payload(TabDrag(id.clone()));
+            let close = icon_control(&icons::CLOSE, &close_label)
+                .side(20.0)
+                .on_press(move |s: &mut State, _tx: &mut Tx| s.close_tab(&close_id))
+                .build(k)
+                .key(format!("tab-close-{id}"));
+            let close = if selected {
+                close
+            } else {
+                close.group_opacity(0.0, 1.0)
+            };
+            strip = strip.child(
+                row()
+                    .key(format!("tab-{id}"))
+                    .center_y()
+                    .gap(2.0)
+                    .h(26.0)
+                    .min_w(54.0)
+                    .max_w(220.0)
+                    .pr(2.0)
+                    .radius(5.0)
+                    .fill(if selected {
+                        p.selected
                     } else {
                         Color::TRANSPARENT
-                    },
-                )
-                .hover_group()
-                .on_secondary_press(move |s: &mut State, point, tx| {
-                    let id = rename_id.clone();
-                    let name = rename.clone();
-                    tx.popup_menu(
-                        PopupMenu::picker([("rename", "Rename tab")], ""),
-                        point,
-                        move |s: &mut State, picked, tx| {
-                            if picked == Some("rename") {
+                    })
+                    .hover_fill(if selected { p.selected } else { p.hover })
+                    .border(
+                        1.0,
+                        if selected {
+                            Color::srgb(if p.dark { 0x3c3c3c } else { 0xd0d4dc })
+                        } else {
+                            Color::TRANSPARENT
+                        },
+                    )
+                    .hover_group()
+                    .on_secondary_press(move |s: &mut State, point, tx| {
+                        let id = rename_id.clone();
+                        let name = rename.clone();
+                        let menu = PopupMenu::new()
+                            .item(PopupItem::new("rename", "Rename tab").symbol("pencil"))
+                            .separator()
+                            .item(
+                                PopupItem::new("worktree", "New worktree…")
+                                    .symbol("folder.badge.plus"),
+                            )
+                            .item(
+                                PopupItem::new("close-exited", "Close exited panes")
+                                    .symbol("xmark.circle"),
+                            )
+                            .separator()
+                            .item(
+                                PopupItem::new("tab+", "Increase tab text")
+                                    .symbol("plus.magnifyingglass"),
+                            )
+                            .item(
+                                PopupItem::new("tab-", "Decrease tab text")
+                                    .symbol("minus.magnifyingglass"),
+                            )
+                            .item(
+                                PopupItem::new("global+", "Increase terminal text")
+                                    .symbol("textformat.size.larger"),
+                            )
+                            .item(
+                                PopupItem::new("global-", "Decrease terminal text")
+                                    .symbol("textformat.size.smaller"),
+                            )
+                            .item(
+                                PopupItem::new("reset", "Reset terminal zoom")
+                                    .symbol("arrow.counterclockwise"),
+                            );
+                        tx.popup_menu(menu, point, move |s: &mut State, picked, tx| match picked {
+                            Some("rename") => {
                                 s.choose_tab(&id, tx);
                                 s.dialog = Some(Dialog::new(Form::RenameTab, &[&name]));
                             }
-                        },
-                    );
-                    let _ = s;
-                })
-                .on_payload_drop_as(move |s: &mut State, source: &TabDrag, _, _| {
-                    s.layout.reorder_tab(&source.0, &tab_drop);
-                    s.save_layout();
-                })
-                .on_payload_drop_as(move |s: &mut State, source: &PaneDrag, _, tx| {
-                    if let Some(target) = &pane_drop {
-                        s.layout
-                            .move_pane(&source.0, target, Some((Direction::Horizontal, false)));
+                            Some("worktree") => {
+                                s.dialog = Some(Dialog::new(Form::Worktree, &["", "HEAD"]))
+                            }
+                            Some("close-exited") => {
+                                if let Some(scope) = s.scope.clone() {
+                                    s.request(move |core| core.close_exited(scope));
+                                }
+                            }
+                            Some("tab+" | "tab-") => {
+                                s.choose_tab(&id, tx);
+                                *s.tab_zoom.entry(id.clone()).or_default() +=
+                                    if picked == Some("tab+") { 1.0 } else { -1.0 };
+                            }
+                            Some("global+") => s.page_zoom += 1.0,
+                            Some("global-") => s.page_zoom -= 1.0,
+                            Some("reset") => {
+                                s.page_zoom = 0.0;
+                                s.tab_zoom.clear();
+                                s.pane_zoom.clear();
+                            }
+                            _ => {}
+                        });
+                        let _ = s;
+                    })
+                    .on_payload_drop_as(move |s: &mut State, source: &TabDrag, _, _| {
+                        s.layout.reorder_tab(&source.0, &tab_drop);
                         s.save_layout();
-                        tx.focus(format!("terminal-{}", source.0), false);
-                    }
-                })
-                .child(select)
-                .child(close),
-        );
+                    })
+                    .on_payload_drop_as(move |s: &mut State, source: &PaneDrag, _, tx| {
+                        if let Some(target) = &pane_drop {
+                            s.layout.move_pane(
+                                &source.0,
+                                target,
+                                Some((Direction::Horizontal, false)),
+                            );
+                            s.save_layout();
+                            tx.focus(format!("terminal-{}", source.0), false);
+                        }
+                    })
+                    .child(select)
+                    .child(close),
+            );
+        }
     }
+    let mut strip = add_file_tabs(strip, s, p, k);
+    strip = strip.child(
+        small_action(k, &icons::PLUS, "New session", |s, _| s.open_new_session())
+            .key("new-terminal-tab"),
+    );
     row()
         .key("terminal-tab-bar")
         .role("tablist")
@@ -226,15 +268,91 @@ pub(super) fn header_tabs(s: &State, p: &Palette, k: &Kit) -> El {
                 .scroll_edge_fade(8.0)
                 .child(strip),
         )
-        .child(
-            small_action(k, &icons::PLUS, "New session", |s, _| s.open_new_session())
-                .key("new-terminal-tab"),
-        )
         .child(el().key("terminal-tab-spacer").grow(1.0))
 }
 
-pub(super) fn workspace(s: &State, p: &Palette, k: &Kit, reduced_motion: bool) -> El {
-    let content = if let Some(id) = &s.maximized {
+fn add_file_tabs(mut strip: El, s: &State, p: &Palette, k: &Kit) -> El {
+    for tab in &s.file_tabs {
+        let id = tab.id.clone();
+        let close_id = id.clone();
+        let preview = tab.content.clone();
+        let is_diff = tab.diff;
+        let selected = s.active_file_tab.as_deref() == Some(tab.id.as_str());
+        let content = row()
+            .center_y()
+            .gap(6.0)
+            .h_full()
+            .pl(9.0)
+            .pr(2.0)
+            .child(mark(
+                if tab.diff {
+                    &icons::BRANCH
+                } else {
+                    rune_kit::file_icon(&tab.title)
+                },
+                if selected { p.ink_bright } else { p.quiet },
+            ))
+            .child(
+                label(
+                    &tab.title,
+                    12.0,
+                    if selected { 580.0 } else { 460.0 },
+                    if selected { p.ink_bright } else { p.quiet },
+                )
+                .truncate()
+                .max_w(150.0),
+            );
+        strip = strip.child(
+            row()
+                .key(format!("workspace-file-tab-{}", tab.id))
+                .center_y()
+                .gap(2.0)
+                .h(26.0)
+                .max_w(220.0)
+                .pr(2.0)
+                .radius(5.0)
+                .fill(if selected {
+                    p.selected
+                } else {
+                    Color::TRANSPARENT
+                })
+                .hover_fill(if selected { p.selected } else { p.hover })
+                .hover_group()
+                .child(
+                    rune_kit::headless::Button::new(content)
+                        .label(&tab.title)
+                        .pressed(selected)
+                        .press_on_return(true)
+                        .on_press(move |s: &mut State| {
+                            s.active_file_tab = Some(id.clone());
+                            if is_diff {
+                                s.diff_model.set_files(rune_kit::diff::parse(&preview));
+                            }
+                        })
+                        .build()
+                        .role("tab")
+                        .a11y_selected(selected)
+                        .key(format!("file-tab-select-{}", tab.id)),
+                )
+                .child(
+                    icon_control(&icons::CLOSE, &format!("Close {}", tab.title))
+                        .side(20.0)
+                        .on_press(move |s: &mut State, _: &mut Tx| s.close_file_tab(&close_id))
+                        .build(k),
+                ),
+        );
+    }
+    strip
+}
+
+pub(super) fn workspace(s: &State, p: &Palette, k: &Kit) -> El {
+    let content = if let Some(tab) = s
+        .active_file_tab
+        .as_ref()
+        .and_then(|id| s.file_tabs.iter().find(|tab| &tab.id == id))
+    {
+        file_workspace(tab, s, p, k)
+    } else if let Some(id) = &s.maximized {
         pane(s, p, k, id)
     } else if let Some(root) = &s.layout.root {
         node(s, p, k, root)
@@ -248,51 +366,73 @@ pub(super) fn workspace(s: &State, p: &Palette, k: &Kit, reduced_motion: bool) -
         .min_h(0.0)
         .min_w(0.0)
         .child(content.grow(1.0).min_w(0.0).min_h(0.0));
-    let main = col()
-        .key("terminal-shell-main")
-        .grow(1.0)
-        .min_h(0.0)
-        .min_w(0.0)
-        .w_full()
-        .child(body);
-    let mut git_pane = if s.panes_initialized {
-        s.git_pane
-    } else {
-        PaneState::new(288.0).range(200.0, 500.0).collapsed()
-    };
-    if !s.panes_initialized {
-        git_pane.set_open(s.data.preferences.git_open);
-    }
-    let shell = SplitView::new(main)
-        .key("terminal-shell")
-        .pane_keys(
-            "terminal-sidebar-pane",
-            "terminal-main-pane",
-            "git-inspector-pane",
-        )
-        .grip_keys("terminal-sidebar-grip", "git-inspector-grip")
-        .titlebar(false)
-        .window_drag(false)
-        .hide_sidebar_toggle()
-        .flat_main(true)
-        .frame_inset(0.0)
-        .no_background()
-        .reduced_motion(reduced_motion)
-        .inspector(
-            &git_pane,
-            |s: &mut State| &mut s.git_pane,
-            super::panels::git_drawer(s, p, k).key("git-drawer-slot"),
-        )
-        .on_inspector_width_change(|s: &mut State, width| s.git_pane.set_width(width))
-        .build(k);
     col()
         .key("terminal-workspace")
         .grow(1.0)
         .min_h(0.0)
         .min_w(0.0)
         .w_full()
-        .child(shell.grow(1.0).min_h(0.0).min_w(0.0))
+        .child(body)
         .child(status_bar(s, p, k))
+}
+
+fn file_workspace(tab: &FileTab, s: &State, p: &Palette, k: &Kit) -> El {
+    let title = row()
+        .key("file-preview-path")
+        .w_full()
+        .h(42.0)
+        .center_y()
+        .gap(7.0)
+        .px(18.0)
+        .fill(p.canvas)
+        .border_sides([0.0, 0.0, 1.0, 0.0], p.rule)
+        .child(label("orbit", 12.0, 500.0, p.quiet))
+        .child(label("›", 12.0, 500.0, p.faint))
+        .child(mark(
+            if tab.diff {
+                &icons::BRANCH
+            } else {
+                rune_kit::file_icon(&tab.title)
+            },
+            p.quiet,
+        ))
+        .child(
+            label(&tab.title, 12.0, 560.0, p.ink_bright)
+                .grow(1.0)
+                .truncate(),
+        )
+        .child(label(
+            if tab.diff {
+                "Working tree diff"
+            } else {
+                "Read-only preview"
+            },
+            11.0,
+            450.0,
+            p.faint,
+        ));
+    let content = if tab.diff {
+        DiffView::new(|s: &State| &s.diff_model, |s: &mut State| &mut s.diff_model)
+            .build(s, k)
+            .grow(1.0)
+            .min_w(0.0)
+            .min_h(0.0)
+    } else {
+        CodeView::new(&tab.content)
+            .language(&tab.language)
+            .build(k)
+            .grow(1.0)
+            .min_w(0.0)
+            .min_h(0.0)
+    };
+    col()
+        .key("file-preview-workspace")
+        .w_full()
+        .h_full()
+        .min_h(0.0)
+        .fill(p.canvas)
+        .child(title)
+        .child(content)
 }
 
 fn empty_workspace(s: &State, p: &Palette, k: &Kit) -> El {
@@ -1101,8 +1241,11 @@ mod pane_action_tests {
             sidebar_pane: rune_kit::shell::PaneState::new(288.0)
                 .range(220.0, 410.0)
                 .collapsed(),
-            git_pane: rune_kit::shell::PaneState::new(288.0)
-                .range(200.0, 500.0)
+            git_pane: rune_kit::shell::PaneState::new(crate::ui::INSPECTOR_DEFAULT_WIDTH)
+                .range(
+                    crate::ui::INSPECTOR_MIN_WIDTH,
+                    crate::ui::INSPECTOR_MAX_WIDTH,
+                )
                 .collapsed(),
             panes_initialized: true,
             ..State::default()
