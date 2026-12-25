@@ -1,5 +1,5 @@
 use super::*;
-use crate::agent;
+use crate::{agent, chat::provider as chat_provider};
 use anomaly_rune_ui::{
     AboutPane, Button, ButtonSize, ButtonTone, Channel, EmptyState, PermissionChecklist,
     PermissionRow, PermissionStatus, Reserved, Segmented, SettingsRow, SettingsSection,
@@ -212,7 +212,58 @@ fn executables(s: &State, p: Paint) -> Vec<El> {
         }
         section = section.row(row_builder.build(p));
     }
-    vec![section.build(p)]
+    let mut chat = SettingsSection::new("chat-executables", "Agent Chat launchers")
+        .caption("Native Agent Chat connects to each provider over ACP. Clear the executable to restore the default launcher.");
+    for (id, name) in PRESETS {
+        if !agent::is_provider(id) {
+            continue;
+        }
+        let (binary, args) = chat_provider::command_spec(&s.data.preferences, id)
+            .unwrap_or_else(|_| (String::new(), Vec::new()));
+        let installed = !binary.is_empty() && agent::resolve(&binary).is_some();
+        let command = if args.is_empty() {
+            binary.clone()
+        } else {
+            format!("{binary} {}", args.join(" "))
+        };
+        let id_for_edit = id.to_owned();
+        chat = chat.row(
+            SettingsRow::new(format!("chat-agent-{id}"), format!("{name} · ACP"))
+                .icon(design::provider_glyph(id))
+                .description(if command.is_empty() {
+                    "Not configured".into()
+                } else {
+                    command
+                })
+                .tag(
+                    StatusPill::new(if installed { "Ready" } else { "Not found" })
+                        .tone(if installed {
+                            Tone::Success
+                        } else {
+                            Tone::Warning
+                        })
+                        .compact(true)
+                        .build(p),
+                )
+                .control(
+                    Button::new("Edit")
+                        .tone(ButtonTone::Neutral)
+                        .size(ButtonSize::Regular)
+                        .on_press(move |s: &mut State| {
+                            let (binary, args) =
+                                chat_provider::command_spec(&s.data.preferences, &id_for_edit)
+                                    .unwrap_or_default();
+                            s.dialog = Some(Dialog::new(
+                                Form::ChatAgent(id_for_edit.clone()),
+                                &[&binary, &args.join("\n")],
+                            ));
+                        })
+                        .build(p),
+                )
+                .build(p),
+        );
+    }
+    vec![section.build(p), chat.build(p)]
 }
 
 fn quick_commands(s: &State, p: Paint) -> Vec<El> {
@@ -686,7 +737,11 @@ mod tests {
             rt.frame(0.0);
             match pane {
                 SettingsPane::Appearance => assert!(has_key(&rt, "terminal-preview")),
-                SettingsPane::Executables => assert!(has_key(&rt, "agent-codex")),
+                SettingsPane::Executables => {
+                    assert!(has_key(&rt, "agent-codex"));
+                    assert!(has_key(&rt, "chat-agent-codex"));
+                    assert!(has_key(&rt, "chat-executables"));
+                }
                 SettingsPane::QuickCommands => assert!(has_key(&rt, "add-quick-command")),
                 SettingsPane::Shortcuts => assert!(has_key(&rt, "shortcut-splitRight")),
                 SettingsPane::History => assert!(has_key(&rt, "continue-sessions")),

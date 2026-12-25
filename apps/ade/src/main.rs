@@ -1,4 +1,5 @@
 mod agent;
+mod chat;
 mod domain;
 mod git;
 mod layout;

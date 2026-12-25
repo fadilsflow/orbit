@@ -9,6 +9,7 @@ use uuid::Uuid;
 
 use crate::{
     agent,
+    chat::{ChatStatus, ChatThread, acp, fold, provider as chat_provider},
     domain::*,
     git,
     layout::{Direction, Layout},
@@ -44,6 +45,7 @@ pub struct Update {
     pub selected_task: Option<String>,
     pub diff: Option<(String, String)>,
     pub preview: Option<(String, String, String, String, bool)>,
+    pub chats: Vec<(String, ChatThread)>,
     pub committed: bool,
     pub focus: Option<String>,
     pub exits: Vec<String>,
@@ -55,6 +57,7 @@ pub struct Update {
 #[derive(Clone, Debug, Default)]
 pub struct Launch {
     pub preset: String,
+    pub transport: String,
     pub title: Option<String>,
     pub custom: Option<String>,
     pub task: Option<String>,
@@ -65,6 +68,12 @@ pub struct Launch {
     pub picker: bool,
 }
 
+impl Launch {
+    pub fn is_chat(&self) -> bool {
+        self.transport == "chat"
+    }
+}
+
 type AgentEvents = Vec<(String, agent::hooks::Event)>;
 
 #[derive(Clone, Copy)]
@@ -73,9 +82,44 @@ pub enum RetireSession {
     Delete,
 }
 
+struct ChatRuntime {
+    handle: acp::Handle,
+    thread: ChatThread,
+    provider: String,
+    pending_prompt: Option<String>,
+    dirty: bool,
+    last_emit: Instant,
+    last_persist: Instant,
+}
+
+impl ChatRuntime {
+    fn new(
+        handle: acp::Handle,
+        thread: ChatThread,
+        provider: &str,
+        pending_prompt: Option<String>,
+    ) -> Self {
+        let now = Instant::now();
+        Self {
+            handle,
+            thread,
+            provider: provider.to_owned(),
+            pending_prompt,
+            dirty: false,
+            last_emit: now,
+            last_persist: now,
+        }
+    }
+
+    fn shutdown(self) {
+        self.handle.shutdown();
+    }
+}
+
 pub struct Workspace {
     pub store: Store,
     pub terminals: Terminals,
+    chats: HashMap<String, ChatRuntime>,
     last_checkpoint: Instant,
     last_process_scan: Instant,
     observed: HashMap<String, (String, Option<String>)>,
@@ -97,6 +141,7 @@ impl Workspace {
         Ok(Self {
             store,
             terminals: Terminals::default(),
+            chats: HashMap::new(),
             last_checkpoint: Instant::now(),
             last_process_scan: Instant::now(),
             observed: HashMap::new(),
@@ -158,6 +203,18 @@ impl Workspace {
     }
 
     pub fn delete_project(&mut self, id: &str) -> Result<Update> {
+        let chat_ids: Vec<_> = self
+            .store
+            .sessions()?
+            .into_iter()
+            .filter(|session| session.project_id == id && session.is_chat())
+            .map(|session| session.id)
+            .collect();
+        for chat in chat_ids {
+            if let Some(runtime) = self.chats.remove(&chat) {
+                runtime.shutdown();
+            }
+        }
         let active: Vec<_> = self
             .store
             .sessions()?
@@ -323,6 +380,10 @@ impl Workspace {
 
     pub fn show_session(&mut self, id: &str) -> Result<Update> {
         let session = self.store.session(id)?;
+        if session.is_chat() {
+            let resume = session.native_id.is_some();
+            return self.open_chat(id, resume, false);
+        }
         ensure!(!session.archived, "Restore the archived session first");
         ensure!(
             !self.store.project(&session.project_id)?.archived,
@@ -354,6 +415,9 @@ impl Workspace {
     }
 
     pub fn start(&mut self, scope: Scope, options: Launch) -> Result<Update> {
+        if options.is_chat() {
+            return self.start_chat(scope, options);
+        }
         let project = self.store.project(&scope.project)?;
         ensure!(!project.archived, "Restore the archived project first");
         let checkout = git::checkout(&project, scope.worktree.as_deref())?;
@@ -422,6 +486,7 @@ impl Workspace {
             last_used: now(),
             last_cwd: None,
             resume_pending: false,
+            transport: "terminal".into(),
         };
         let branch = git::branch(&checkout)?;
         let (events, warning) =
@@ -476,6 +541,112 @@ impl Workspace {
         Ok(update)
     }
 
+    fn start_chat(&mut self, scope: Scope, options: Launch) -> Result<Update> {
+        let project = self.store.project(&scope.project)?;
+        ensure!(!project.archived, "Restore the archived project first");
+        ensure!(
+            agent::is_provider(&options.preset),
+            "Choose a coding agent to start an Agent Chat"
+        );
+        let checkout = git::checkout(&project, scope.worktree.as_deref())?;
+        let cwd = self.inherit(&scope, &checkout, options.parent.as_deref())?;
+        self.concurrency(&cwd, None, options.concurrent)?;
+        let initial_prompt = if let Some(task_id) = &options.task {
+            let task = self.store.task(task_id)?;
+            ensure!(
+                task.project_id == project.id,
+                "Task belongs to another project"
+            );
+            let detail = self.store.task_detail(task_id)?;
+            Some(task_prompt(&task, &detail, options.prompt.as_deref()))
+        } else {
+            options
+                .prompt
+                .as_deref()
+                .map(str::trim)
+                .filter(|text| !text.is_empty())
+                .map(str::to_owned)
+        };
+        let settings = self.store.preferences()?;
+        let launch = chat_provider::resolve(&settings, &options.preset, &cwd)?;
+        let handle = acp::spawn(launch, None)?;
+        let title = options
+            .title
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map_or_else(|| agent::label(&options.preset).to_owned(), str::to_owned);
+        let session_id = Uuid::new_v4().to_string();
+        let session = Session {
+            id: session_id.clone(),
+            project_id: project.id.clone(),
+            title,
+            preset: options.preset.clone(),
+            command: None,
+            cwd,
+            worktree: scope.worktree.clone(),
+            status: "running".into(),
+            exit_code: None,
+            task_id: options.task.clone(),
+            native_id: None,
+            native_provider: None,
+            is_agent_session: true,
+            archived: false,
+            pinned: false,
+            unread: false,
+            notes: String::new(),
+            next_action: String::new(),
+            error: None,
+            last_used: now(),
+            last_cwd: None,
+            resume_pending: false,
+            transport: "chat".into(),
+        };
+        let branch = git::branch(&checkout)?;
+        let stored = (|| -> Result<()> {
+            let transaction = self.store.db.unchecked_transaction()?;
+            self.store
+                .insert_session(&session, branch.as_deref(), None)?;
+            if let Some(task) = &session.task_id {
+                transaction.execute(
+                    "INSERT INTO task_activity VALUES (?1,?2,'session-started',?3,?4)",
+                    rusqlite::params![
+                        Uuid::new_v4().to_string(),
+                        task,
+                        format!("Started {}", session.title),
+                        now()
+                    ],
+                )?;
+            }
+            transaction.commit()?;
+            let thread = ChatThread {
+                status: ChatStatus::Connecting,
+                ..ChatThread::default()
+            };
+            self.store.save_chat_thread(&session.id, &thread)?;
+            Ok(())
+        })();
+        if let Err(error) = stored {
+            handle.shutdown();
+            return Err(error);
+        }
+        let thread = ChatThread {
+            status: ChatStatus::Connecting,
+            ..ChatThread::default()
+        };
+        let runtime = ChatRuntime::new(handle, thread.clone(), &session.preset, initial_prompt);
+        self.chats.insert(session.id.clone(), runtime);
+        let mut settings = self.store.preferences()?;
+        settings.active_project_id = Some(scope.project.clone());
+        settings.active_worktree_path = scope.worktree.clone();
+        self.store.save_preferences(&settings)?;
+        let mut update = self.load_scope(scope.clone())?;
+        update.data = Some(self.data()?);
+        update.chats.push((session.id.clone(), thread));
+        update.focus = Some(session.id);
+        Ok(update)
+    }
+
     fn inherit(&self, scope: &Scope, checkout: &Path, parent: Option<&str>) -> Result<PathBuf> {
         let Some(id) = parent else {
             return Ok(checkout.to_owned());
@@ -496,15 +667,15 @@ impl Workspace {
 
     fn concurrency(&self, cwd: &Path, except: Option<&str>, allow: bool) -> Result<()> {
         if !allow {
-            let busy =
-                self.store.sessions()?.iter().any(|s| {
-                    s.cwd == cwd
-                        && !s.archived
-                        && Some(s.id.as_str()) != except
-                        && self.terminals.live.get(&s.id).is_some_and(|term| {
+            let busy = self.store.sessions()?.iter().any(|s| {
+                s.cwd == cwd
+                    && !s.archived
+                    && Some(s.id.as_str()) != except
+                    && (self.chats.contains_key(&s.id)
+                        || self.terminals.live.get(&s.id).is_some_and(|term| {
                             agent::is_provider(&s.preset) || term.process.is_some()
-                        })
-                });
+                        }))
+            });
             ensure!(
                 !busy,
                 "Another Agent Session is running in this working directory. Confirm concurrent launch to proceed."
@@ -514,7 +685,278 @@ impl Workspace {
     }
 
     pub fn restart(&mut self, id: &str, resume: bool, concurrent: bool) -> Result<Update> {
+        let session = self.store.session(id)?;
+        if session.is_chat() {
+            return self.open_chat(id, resume, concurrent);
+        }
         self.continue_session(id, resume, concurrent, true)
+    }
+
+    pub fn open_chat(&mut self, id: &str, resume: bool, concurrent: bool) -> Result<Update> {
+        let session = self.store.session(id)?;
+        ensure!(!session.archived, "Restore the archived session first");
+        ensure!(session.is_chat(), "This session is not an Agent Chat");
+        let project = self.store.project(&session.project_id)?;
+        ensure!(!project.archived, "Restore the archived project first");
+        ensure!(
+            chat_provider::is_provider(&session.preset),
+            "This session's agent does not support Agent Chat"
+        );
+        let scope = Scope {
+            project: session.project_id.clone(),
+            worktree: session.worktree.clone(),
+        };
+        self.store.mark_session_unread(id, false)?;
+        let mut settings = self.store.preferences()?;
+        if settings.active_project_id.as_deref() != Some(&scope.project)
+            || settings.active_worktree_path != scope.worktree
+        {
+            settings.active_project_id = Some(scope.project.clone());
+            settings.active_worktree_path = scope.worktree.clone();
+            self.store.save_preferences(&settings)?;
+        }
+        let mut update = Update {
+            focus: Some(id.to_owned()),
+            ..Update::default()
+        };
+        if let Some(runtime) = self.chats.get(id) {
+            update.chats.push((id.to_owned(), runtime.thread.clone()));
+        } else {
+            let checkout = git::checkout(&project, session.worktree.as_deref())?;
+            let cwd = git::scoped_folder(&checkout, &session.cwd).unwrap_or(checkout);
+            if resume {
+                ensure!(
+                    session.native_id.is_some()
+                        || self
+                            .store
+                            .chat_thread(id)?
+                            .is_some_and(|thread| thread.native_id.is_some()),
+                    "Enter the provider's native session ID before resuming"
+                );
+            }
+            self.concurrency(&cwd, Some(id), concurrent)?;
+            let launch = chat_provider::resolve(&settings, &session.preset, &cwd)?;
+            let native = session.native_id.clone();
+            let handle = acp::spawn(launch, if resume { native.clone() } else { None })?;
+            let mut thread = self.store.chat_thread(id)?.unwrap_or_default();
+            thread.prepare_connect();
+            if resume {
+                thread.native_id = native;
+            } else {
+                thread.native_id = None;
+                self.store.clear_chat_native_session(id)?;
+            }
+            self.store.session_status(id, "running", None, None)?;
+            let runtime = ChatRuntime::new(handle, thread.clone(), &session.preset, None);
+            self.chats.insert(id.to_owned(), runtime);
+            update.chats.push((id.to_owned(), thread));
+        }
+        let scoped = self.load_scope(scope)?;
+        update.workspace = scoped.workspace;
+        update.frames = scoped.frames;
+        update.data = Some(self.data()?);
+        Ok(update)
+    }
+
+    pub fn send_chat(&mut self, id: &str, text: &str) -> Result<Update> {
+        let text = text.trim();
+        ensure!(!text.is_empty(), "Write a message first");
+        let Some(runtime) = self.chats.get_mut(id) else {
+            anyhow::bail!("The chat agent is not running");
+        };
+        ensure!(
+            runtime.thread.status != ChatStatus::Connecting,
+            "The chat agent is still connecting"
+        );
+        ensure!(
+            runtime.thread.status != ChatStatus::Working,
+            "The agent is still working. Wait for it or stop the turn first."
+        );
+        ensure!(
+            runtime.thread.pending_permission.is_none(),
+            "Respond to the permission request first"
+        );
+        ensure!(
+            runtime
+                .handle
+                .commands
+                .send(acp::ChatCommand::Prompt(text.to_owned()))
+                .is_ok(),
+            "The chat agent is unavailable"
+        );
+        fold::append_user(&mut runtime.thread, text);
+        let thread = runtime.thread.clone();
+        self.store.touch_session(id)?;
+        self.store.mark_session_unread(id, false)?;
+        let mut update = Update {
+            chats: vec![(id.to_owned(), thread)],
+            ..Update::default()
+        };
+        if let Some(title) = agent::hooks::title(text)
+            && self.store.prompt_title(id, &title)?
+        {
+            update.data = Some(self.data()?);
+        }
+        Ok(update)
+    }
+
+    pub fn retry_chat(&mut self, id: &str) -> Result<Update> {
+        let Some(runtime) = self.chats.get_mut(id) else {
+            anyhow::bail!("The chat agent is not running");
+        };
+        ensure!(
+            runtime.thread.status == ChatStatus::Ready,
+            "Wait for the current turn to finish before retrying"
+        );
+        ensure!(
+            runtime.thread.pending_permission.is_none(),
+            "Respond to the permission request first"
+        );
+        let index = runtime
+            .thread
+            .entries
+            .iter()
+            .rposition(|entry| entry.role == crate::chat::ChatRole::User)
+            .context("No user message to retry")?;
+        let text = runtime.thread.entries[index].text.clone();
+        ensure!(!text.trim().is_empty(), "The last message is empty");
+        ensure!(
+            runtime
+                .handle
+                .commands
+                .send(acp::ChatCommand::Prompt(text.clone()))
+                .is_ok(),
+            "The chat agent is unavailable"
+        );
+        runtime.thread.entries.truncate(index);
+        runtime.thread.plan.clear();
+        runtime.thread.turn_error = None;
+        fold::append_user(&mut runtime.thread, &text);
+        let thread = runtime.thread.clone();
+        self.store.touch_session(id)?;
+        Ok(Update {
+            chats: vec![(id.to_owned(), thread)],
+            ..Update::default()
+        })
+    }
+
+    pub fn clear_chat_turn_error(&mut self, id: &str) -> Result<Update> {
+        let Some(runtime) = self.chats.get_mut(id) else {
+            return Ok(Update::default());
+        };
+        fold::clear_turn_error(&mut runtime.thread);
+        Ok(Update {
+            chats: vec![(id.to_owned(), runtime.thread.clone())],
+            ..Update::default()
+        })
+    }
+
+    pub fn cancel_chat(&mut self, id: &str) -> Result<Update> {
+        let Some(runtime) = self.chats.get_mut(id) else {
+            return Ok(Update::default());
+        };
+        fold::signal_cancel(&mut runtime.thread);
+        let _ = runtime.handle.commands.send(acp::ChatCommand::Cancel);
+        Ok(Update {
+            chats: vec![(id.to_owned(), runtime.thread.clone())],
+            ..Update::default()
+        })
+    }
+
+    pub fn respond_chat_permission(
+        &mut self,
+        id: &str,
+        request_id: serde_json::Value,
+        option_id: Option<String>,
+    ) -> Result<Update> {
+        let Some(runtime) = self.chats.get_mut(id) else {
+            return Ok(Update::default());
+        };
+        let Some(pending) = runtime.thread.pending_permission.as_ref() else {
+            return Ok(Update::default());
+        };
+        ensure!(
+            pending.request_id == request_id,
+            "This permission request is no longer active"
+        );
+        ensure!(
+            runtime
+                .handle
+                .commands
+                .send(acp::ChatCommand::RespondPermission {
+                    request_id: request_id.clone(),
+                    option_id,
+                })
+                .is_ok(),
+            "The chat agent is unavailable"
+        );
+        fold::resolve_permission(&mut runtime.thread);
+        Ok(Update {
+            chats: vec![(id.to_owned(), runtime.thread.clone())],
+            ..Update::default()
+        })
+    }
+
+    pub fn set_chat_config(&mut self, id: &str, config_id: &str, value: &str) -> Result<Update> {
+        let Some(runtime) = self.chats.get_mut(id) else {
+            anyhow::bail!("The chat agent is not running");
+        };
+        ensure!(
+            runtime
+                .handle
+                .commands
+                .send(acp::ChatCommand::SetConfigOption {
+                    config_id: config_id.to_owned(),
+                    value: value.to_owned(),
+                })
+                .is_ok(),
+            "The chat agent is unavailable"
+        );
+        if let Some(option) = runtime
+            .thread
+            .config_options
+            .iter_mut()
+            .find(|option| option.id == config_id)
+        {
+            option.current_value = value.to_owned();
+        }
+        Ok(Update {
+            chats: vec![(id.to_owned(), runtime.thread.clone())],
+            ..Update::default()
+        })
+    }
+
+    pub fn set_chat_mode(&mut self, id: &str, mode_id: &str) -> Result<Update> {
+        let Some(runtime) = self.chats.get_mut(id) else {
+            anyhow::bail!("The chat agent is not running");
+        };
+        ensure!(
+            runtime
+                .handle
+                .commands
+                .send(acp::ChatCommand::SetMode {
+                    mode_id: mode_id.to_owned(),
+                })
+                .is_ok(),
+            "The chat agent is unavailable"
+        );
+        runtime.thread.mode = Some(mode_id.to_owned());
+        Ok(Update {
+            chats: vec![(id.to_owned(), runtime.thread.clone())],
+            ..Update::default()
+        })
+    }
+
+    pub fn has_live_work(&self) -> bool {
+        !self.terminals.live.is_empty() || !self.chats.is_empty()
+    }
+
+    #[cfg(test)]
+    pub fn chat_snapshot(&self, id: &str) -> Option<ChatThread> {
+        self.chats
+            .get(id)
+            .map(|runtime| runtime.thread.clone())
+            .or_else(|| self.store.chat_thread(id).ok().flatten())
     }
 
     /// Continues sessions that were live when Orbit last closed and belong to
@@ -796,6 +1238,17 @@ impl Workspace {
     }
 
     pub fn stop(&mut self, id: &str) -> Result<Update> {
+        if let Some(mut runtime) = self.chats.remove(id) {
+            fold::mark_closed(&mut runtime.thread, None);
+            let thread = runtime.thread.clone();
+            runtime.shutdown();
+            self.store.suspend_chat_session(id, &thread)?;
+            return Ok(Update {
+                data: Some(self.data()?),
+                chats: vec![(id.to_owned(), thread)],
+                ..Update::default()
+            });
+        }
         if let Some(terminal) = self.terminals.live.get_mut(id) {
             let processes = agent::processes()?;
             terminal.refresh_process(&processes);
@@ -805,6 +1258,13 @@ impl Workspace {
     }
 
     pub fn retire_session(&mut self, id: &str, action: RetireSession) -> Result<Update> {
+        if let Some(mut runtime) = self.chats.remove(id) {
+            fold::mark_closed(&mut runtime.thread, None);
+            let thread = runtime.thread.clone();
+            runtime.shutdown();
+            self.store.save_chat_thread(id, &thread)?;
+            self.store.session_status(id, "exited", None, None)?;
+        }
         if self.terminals.live.contains_key(id) {
             ensure!(
                 !self.retiring.contains_key(id),
@@ -921,7 +1381,8 @@ impl Workspace {
             }
             update.data = Some(self.data()?);
         }
-        let agents = self
+        self.tick_chats(&mut update)?;
+        let mut agents: HashMap<_, _> = self
             .terminals
             .live
             .iter()
@@ -930,11 +1391,160 @@ impl Workspace {
                 Some((id.clone(), (provider.clone(), term.activity.clone())))
             })
             .collect();
+        for (id, runtime) in &self.chats {
+            agents.insert(
+                id.clone(),
+                (
+                    runtime.provider.clone(),
+                    runtime.thread.status.activity().map(str::to_owned),
+                ),
+            );
+        }
         if self.observed != agents {
             self.observed = agents;
             update.agents = Some(self.observed.clone());
         }
         Ok(update)
+    }
+
+    fn tick_chats(&mut self, update: &mut Update) -> Result<()> {
+        let ids: Vec<String> = self.chats.keys().cloned().collect();
+        for id in ids {
+            let Some(mut runtime) = self.chats.remove(&id) else {
+                continue;
+            };
+            let events: Vec<acp::ChatEvent> = runtime.handle.events.try_iter().collect();
+            let mut structural = false;
+            let mut closed = false;
+            for event in events {
+                structural |= event.is_structural();
+                runtime.dirty = true;
+                self.apply_chat_event(&id, &mut runtime, event, update, &mut closed)?;
+            }
+            if closed {
+                self.finish_chat_closed(&id, runtime, update)?;
+                continue;
+            }
+            let now = Instant::now();
+            if runtime.dirty {
+                if structural || now.duration_since(runtime.last_emit) >= Duration::from_millis(50)
+                {
+                    update.chats.push((id.clone(), runtime.thread.clone()));
+                    runtime.last_emit = now;
+                    runtime.dirty = false;
+                }
+                if structural
+                    || now.duration_since(runtime.last_persist) >= Duration::from_millis(1200)
+                {
+                    self.store.save_chat_thread(&id, &runtime.thread)?;
+                    runtime.last_persist = now;
+                }
+            }
+            self.chats.insert(id, runtime);
+        }
+        Ok(())
+    }
+
+    fn apply_chat_event(
+        &mut self,
+        id: &str,
+        runtime: &mut ChatRuntime,
+        event: acp::ChatEvent,
+        update: &mut Update,
+        closed: &mut bool,
+    ) -> Result<()> {
+        match event {
+            acp::ChatEvent::Ready {
+                session_id,
+                response,
+            } => {
+                fold::apply_session_response(&mut runtime.thread, &response, &session_id);
+                self.store.chat_native_session(id, &session_id)?;
+                if let Some(prompt) = runtime.pending_prompt.take() {
+                    fold::append_user(&mut runtime.thread, &prompt);
+                    if let Some(title) = agent::hooks::title(&prompt)
+                        && self.store.prompt_title(id, &title)?
+                    {
+                        update.data = Some(self.data()?);
+                    }
+                    self.store.touch_session(id)?;
+                    if runtime
+                        .handle
+                        .commands
+                        .send(acp::ChatCommand::Prompt(prompt))
+                        .is_err()
+                    {
+                        fold::finish_prompt(
+                            &mut runtime.thread,
+                            Some("The chat agent became unavailable".into()),
+                        );
+                    }
+                }
+                update.data = Some(self.data()?);
+            }
+            acp::ChatEvent::Update(value) => {
+                let previous_title = runtime.thread.title.clone();
+                fold::apply_update(&mut runtime.thread, &value);
+                if runtime.thread.title != previous_title
+                    && let Some(title) = runtime.thread.title.as_deref()
+                    && self.store.prompt_title(id, title)?
+                {
+                    update.data = Some(self.data()?);
+                }
+            }
+            acp::ChatEvent::Permission { request_id, params } => {
+                fold::apply_permission_request(&mut runtime.thread, request_id, &params);
+            }
+            acp::ChatEvent::PermissionResolved => {
+                fold::resolve_permission(&mut runtime.thread);
+            }
+            acp::ChatEvent::ConfigApplied {
+                config_id,
+                value,
+                response,
+            } => {
+                fold::apply_config_applied(&mut runtime.thread, &config_id, &value, &response);
+            }
+            acp::ChatEvent::ModeApplied { mode, response } => {
+                fold::apply_mode_applied(&mut runtime.thread, &mode, &response);
+            }
+            acp::ChatEvent::PromptFinished { stop_reason, error } => {
+                if stop_reason.as_deref() == Some("cancelled") {
+                    runtime.thread.cancelling = false;
+                }
+                fold::finish_prompt(&mut runtime.thread, error);
+                self.store.touch_session(id)?;
+            }
+            acp::ChatEvent::Error { message } => {
+                fold::append_notice(&mut runtime.thread, message, "error");
+            }
+            acp::ChatEvent::Closed { error } => {
+                fold::mark_closed(&mut runtime.thread, error);
+                *closed = true;
+            }
+        }
+        Ok(())
+    }
+
+    fn finish_chat_closed(
+        &mut self,
+        id: &str,
+        runtime: ChatRuntime,
+        update: &mut Update,
+    ) -> Result<()> {
+        let thread = runtime.thread.clone();
+        self.store.save_chat_thread(id, &thread)?;
+        let status = if thread.error.is_some() {
+            "error"
+        } else {
+            "exited"
+        };
+        self.store
+            .session_status(id, status, None, thread.error.as_deref())?;
+        update.chats.push((id.to_owned(), thread));
+        update.data = Some(self.data()?);
+        runtime.shutdown();
+        Ok(())
     }
 
     fn opencode_baseline(
@@ -1166,6 +1776,13 @@ impl Workspace {
             let snapshot = terminal.screen.snapshot();
             self.store.suspend_session(&id, &snapshot, None)?;
         }
+        let chats: Vec<_> = self.chats.drain().collect();
+        for (id, mut runtime) in chats {
+            fold::mark_closed(&mut runtime.thread, None);
+            let thread = runtime.thread.clone();
+            runtime.shutdown();
+            self.store.suspend_chat_session(&id, &thread)?;
+        }
         self.store.shutdown()
     }
 }
@@ -1207,6 +1824,7 @@ fn merge_update(target: &mut Update, next: Update) {
     if next.diff.is_some() {
         target.diff = next.diff;
     }
+    target.chats.extend(next.chats);
     if next.focus.is_some() {
         target.focus = next.focus;
     }

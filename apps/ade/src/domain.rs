@@ -40,6 +40,13 @@ pub struct Session {
     pub last_used: String,
     pub last_cwd: Option<PathBuf>,
     pub resume_pending: bool,
+    pub transport: String,
+}
+
+impl Session {
+    pub fn is_chat(&self) -> bool {
+        self.transport == "chat"
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -220,6 +227,7 @@ pub struct Preferences {
     pub active_worktree_path: Option<PathBuf>,
     pub resume_sessions_on_launch: bool,
     pub presets: BTreeMap<String, LaunchConfig>,
+    pub chat_agents: BTreeMap<String, LaunchConfig>,
     pub shortcuts: BTreeMap<String, String>,
     #[serde(flatten)]
     pub extra: BTreeMap<String, serde_json::Value>,
@@ -248,6 +256,7 @@ impl Default for Preferences {
                 .into_iter()
                 .map(|(id, _)| (id.into(), LaunchConfig::default()))
                 .collect(),
+            chat_agents: BTreeMap::new(),
             shortcuts: SHORTCUTS
                 .into_iter()
                 .map(|(key, chord)| (key.into(), chord.into()))

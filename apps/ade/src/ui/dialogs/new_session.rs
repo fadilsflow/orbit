@@ -1,6 +1,6 @@
 use super::*;
-use crate::agent;
-use anomaly_rune_ui::{Picker, PickerOption, PickerStyle};
+use crate::{agent, chat::provider as chat_provider};
+use anomaly_rune_ui::{Picker, PickerOption, PickerStyle, Segmented};
 use design::{mark, provider_glyph};
 use rune_kit::TextInput;
 
@@ -8,6 +8,13 @@ use rune_kit::TextInput;
 pub(in crate::ui) struct Draft {
     pub project: Option<String>,
     pub preset: String,
+    pub transport: String,
+}
+
+impl Draft {
+    pub(in crate::ui) fn is_chat(&self) -> bool {
+        self.transport == "chat"
+    }
 }
 
 pub(in crate::ui) fn default_project(s: &State) -> Option<String> {
@@ -34,8 +41,24 @@ pub(in crate::ui) fn default_preset(s: &State) -> String {
         .into()
 }
 
+pub(super) fn default_chat_preset(s: &State) -> String {
+    s.active_chat
+        .as_ref()
+        .and_then(|id| s.data.sessions.iter().find(|session| &session.id == id))
+        .map(|session| session.preset.clone())
+        .filter(|preset| chat_provider::is_provider(preset))
+        .unwrap_or_else(|| default_preset(s))
+}
+
 pub(in crate::ui) fn provider_missing(s: &State, preset: &str) -> bool {
     agent::is_provider(preset) && s.data.providers.get(preset).is_some_and(Option::is_none)
+}
+
+pub(in crate::ui) fn chat_provider_missing(s: &State, preset: &str) -> bool {
+    let Ok((binary, _)) = chat_provider::command_spec(&s.data.preferences, preset) else {
+        return true;
+    };
+    agent::resolve(&binary).is_none()
 }
 
 pub(super) fn view(s: &State, d: &Dialog, draft: &Draft, p: Paint, layer: &mut Vec<El>) -> El {
@@ -67,10 +90,15 @@ pub(super) fn view(s: &State, d: &Dialog, draft: &Draft, p: Paint, layer: &mut V
 
     let agent_options: Vec<PickerOption> = launch_menu::LAUNCH_PRESETS
         .iter()
+        .filter(|preset| !draft.is_chat() || **preset != "shell")
         .map(|preset| {
             let mut option =
                 PickerOption::new(*preset, agent::label(preset)).icon(provider_glyph(preset));
-            if provider_missing(s, preset) {
+            if if draft.is_chat() {
+                chat_provider_missing(s, preset)
+            } else {
+                provider_missing(s, preset)
+            } {
                 option = option.detail("Not installed");
             }
             option
@@ -88,6 +116,15 @@ pub(super) fn view(s: &State, d: &Dialog, draft: &Draft, p: Paint, layer: &mut V
     .placeholder("Select an agent…")
     .on_choose(|s: &mut State, id, _| set_new_session_preset(s, id.to_owned()))
     .build(p, layer);
+
+    let transport = Segmented::new(
+        "new-session-transport",
+        &["Terminal", "Chat"],
+        Some(usize::from(draft.is_chat())),
+    )
+    .label("Session transport")
+    .on_pick(|s: &mut State, index, _| set_new_session_transport(s, index == 1))
+    .build(p);
 
     let name_input = TextInput::new(&d.fields[0])
         .label("Session name")
@@ -169,13 +206,33 @@ pub(super) fn view(s: &State, d: &Dialog, draft: &Draft, p: Paint, layer: &mut V
         )
         .child(
             row()
+                .key("new-session-transport-row")
+                .w_full()
+                .center_y()
+                .gap(10.0)
+                .child(
+                    text("Transport")
+                        .key("new-session-transport-label")
+                        .font(p.label())
+                        .color(p.muted()),
+                )
+                .child(transport),
+        )
+        .child(
+            row()
                 .key("new-session-hint")
                 .w_full()
                 .center_y()
                 .gap(8.0)
                 .child(mark(provider_glyph(&draft.preset), p.k.c.icon_muted))
                 .child(
-                    text(if provider_missing(s, &draft.preset) {
+                    text(if draft.is_chat() {
+                        if chat_provider_missing(s, &draft.preset) {
+                            "Install this agent's ACP launcher, or configure it in Settings → Agent executables."
+                        } else {
+                            "Connects to the agent's ACP server in a native Orbit chat transcript."
+                        }
+                    } else if provider_missing(s, &draft.preset) {
                         "Install this agent CLI or configure its executable in Settings."
                     } else {
                         "Runs the official CLI in a system PTY inside this project."
@@ -185,6 +242,38 @@ pub(super) fn view(s: &State, d: &Dialog, draft: &Draft, p: Paint, layer: &mut V
                     .wrap(),
                 ),
         )
+}
+
+pub(in crate::ui) fn set_transport(
+    draft: &mut Draft,
+    chat: bool,
+    chat_preset: &str,
+    terminal_preset: &str,
+) {
+    draft.transport = if chat {
+        "chat".into()
+    } else {
+        "terminal".into()
+    };
+    if chat {
+        if draft.preset == "shell" || !chat_provider::is_provider(&draft.preset) {
+            draft.preset = chat_preset.to_owned();
+        }
+    } else if !agent::is_provider(&draft.preset) && draft.preset != "shell" {
+        draft.preset = terminal_preset.to_owned();
+    }
+}
+
+pub(super) fn set_new_session_transport(s: &mut State, chat: bool) {
+    let chat_preset = default_chat_preset(s);
+    let terminal_preset = default_preset(s);
+    if let Some(Dialog {
+        form: Form::NewSession(draft),
+        ..
+    }) = s.dialog.as_mut()
+    {
+        set_transport(draft, chat, &chat_preset, &terminal_preset);
+    }
 }
 
 pub(super) fn submit(s: &mut State, draft: &Draft, raw_title: String) {
@@ -210,6 +299,7 @@ pub(super) fn submit(s: &mut State, draft: &Draft, raw_title: String) {
         },
         Launch {
             preset: draft.preset.clone(),
+            transport: draft.transport.clone(),
             title: (!title.is_empty()).then(|| title.to_owned()),
             ..Launch::default()
         },

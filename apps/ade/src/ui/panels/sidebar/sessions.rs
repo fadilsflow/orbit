@@ -53,7 +53,7 @@ pub(super) fn sessions_list(s: &State, p: Paint, layer: &mut Vec<El>) -> El {
                 return session.archived;
             }
             !session.archived
-                && (session.status == "running" || session.resume_pending)
+                && (session.is_chat() || session.status == "running" || session.resume_pending)
                 && s.data
                     .projects
                     .iter()
@@ -185,7 +185,10 @@ pub(in crate::ui::panels) fn session_row(
     let context = session.id.clone();
     let provider = terminal::provider_name(s, session);
     let state = session.agent_state(s.agents.get(&session.id));
-    let active = s.view == View::Terminal && s.layout.focus.as_ref() == Some(&session.id);
+    let active = (s.view == View::Terminal && s.layout.focus.as_ref() == Some(&session.id))
+        || (session.is_chat()
+            && s.view == View::Chat
+            && s.active_chat.as_deref() == Some(session.id.as_str()));
     let project = s
         .data
         .projects
@@ -266,30 +269,7 @@ pub(in crate::ui::panels) fn session_row(
             recent = recent.child(el().size(6.0, 6.0).radius(3.0).border(1.0, p.muted()));
         }
         return recent
-            .on_press(move |s: &mut State| {
-                let id = open.clone();
-                let Some(session) = s
-                    .data
-                    .sessions
-                    .iter()
-                    .find(|session| session.id == id)
-                    .cloned()
-                else {
-                    return;
-                };
-                if session.resume_pending
-                    || (session.status == "exited"
-                        && matches!(
-                            session.agent_state(s.agents.get(&id)),
-                            Some(AgentState::Done | AgentState::Stopped)
-                        )
-                        && session.native_id.is_some())
-                {
-                    s.request(move |core| core.restart(&id, true, false));
-                } else {
-                    s.show_session(id);
-                }
-            })
+            .on_press(move |s: &mut State| s.open_session(open.clone()))
             .on_secondary_press(move |s: &mut State, point, tx| {
                 terminal::sidebar_session_menu(s, &context, point, tx)
             });
@@ -333,30 +313,7 @@ pub(in crate::ui::panels) fn session_row(
         .selected(active)
         .title_style(p.row_title());
     if !session.archived {
-        item = item.on_select(move |s: &mut State, _| {
-            let id = open.clone();
-            let Some(session) = s
-                .data
-                .sessions
-                .iter()
-                .find(|session| session.id == id)
-                .cloned()
-            else {
-                return;
-            };
-            if session.resume_pending
-                || (session.status == "exited"
-                    && matches!(
-                        session.agent_state(s.agents.get(&id)),
-                        Some(AgentState::Done | AgentState::Stopped)
-                    )
-                    && session.native_id.is_some())
-            {
-                s.request(move |core| core.restart(&id, true, false));
-            } else {
-                s.show_session(id);
-            }
-        });
+        item = item.on_select(move |s: &mut State, _| s.open_session(open.clone()));
     }
     if session.unread {
         item = item.trailing(

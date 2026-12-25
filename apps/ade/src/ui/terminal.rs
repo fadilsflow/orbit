@@ -1269,6 +1269,7 @@ mod pane_action_tests {
                     last_used: String::new(),
                     last_cwd: None,
                     resume_pending: false,
+                    transport: "terminal".into(),
                 }],
                 ..Data::default()
             },

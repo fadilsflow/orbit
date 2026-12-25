@@ -2,12 +2,13 @@
 
 ## Local database (`apps/ade` with `rusqlite`, WAL + foreign keys)
 
-- **Implemented Phase 00–01 (migrations v1–v11, additive):**
+- **Implemented Phase 00–01 (migrations v1–v14, additive):**
   - `schema_migrations(version, applied_at)`
   - `projects(id, name, repo_path, created_at, pinned, archived, position, appearance)`
-  - `terminal_sessions(id, project_id, title, preset, command, cwd, worktree_path, branch, status, exit_code, linked_task_id, created_at, updated_at, pinned, position, notes, next_action, error, revision, resume_id, title_mode, is_agent_session, archived, last_used_at, native_session_id, native_session_source)` + indexes `idx_terminal_sessions_project_updated`, `idx_terminal_sessions_linked_task`, `idx_terminal_sessions_archived`
+  - `terminal_sessions(id, project_id, title, preset, command, cwd, worktree_path, branch, status, exit_code, linked_task_id, created_at, updated_at, pinned, position, notes, next_action, error, revision, resume_id, title_mode, is_agent_session, archived, last_used_at, native_session_id, native_session_source, transport)` + indexes `idx_terminal_sessions_project_updated`, `idx_terminal_sessions_linked_task`, `idx_terminal_sessions_archived` (`transport` is `terminal` or `chat`)
   - `workspace_layouts(project_id, worktree_path, data)` (serialized `Layout` with recursive `SplitLayoutNode` tabs)
   - `terminal_snapshots(session_id, sequence, data, truncated, cols, rows)` (bounded scrollback snapshot)
+  - `chat_threads(session_id, data, updated_at)` (provider-agnostic folded chat transcript, cascade-deleted with its shared session record)
   - `quick_commands(id, project_id, label, command)`
   - `preferences(key, data)`
   - `local_worktrees(project_id, data)` (optional worktrees; never required for Tasks or Agent Sessions)

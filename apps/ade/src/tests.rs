@@ -14,7 +14,8 @@ use tempfile::tempdir;
 
 use crate::{
     agent,
-    domain::{AgentState, Preferences, Task},
+    chat::{ChatRole, ChatStatus, ChatThread},
+    domain::{AgentState, LaunchConfig, Preferences, Task},
     git,
     layout::{Direction, Layout},
     store::Store,
@@ -136,7 +137,7 @@ fn upgrades_legacy_layouts_without_losing_session_data() -> Result<()> {
             .db
             .query_row("SELECT count(*) FROM schema_migrations", [], |r| r
                 .get::<_, i64>(0))?,
-        13
+        14
     );
     store.shutdown()
 }
@@ -149,7 +150,7 @@ fn store_rejects_future_schema_and_concurrent_owner() -> Result<()> {
     assert!(Store::open(root.path()).is_err());
     store
         .db
-        .execute("INSERT INTO schema_migrations VALUES (14,'test')", [])?;
+        .execute("INSERT INTO schema_migrations VALUES (15,'test')", [])?;
     store.shutdown()?;
     assert!(
         Store::open(root.path())
@@ -926,6 +927,7 @@ fn crash_recovery_marks_running_sessions_pending_and_restores_concurrent_panes()
             last_used: String::new(),
             last_cwd: None,
             resume_pending: false,
+            transport: "terminal".into(),
         };
         store.insert_session(&session, None, None)?;
         layout.add(&id, None);
@@ -1007,4 +1009,609 @@ fn closing_tab_removes_every_pane_and_activates_remaining_tab() {
     assert_eq!(tabs.len(), 1);
     assert_eq!(tabs[0].id, remaining);
     assert_eq!(tabs[0].root.ids().collect::<Vec<_>>(), ["history"]);
+}
+
+const FAKE_ACP: &str = r##"import json, sys
+log_path = sys.argv[1]
+def log(obj):
+    with open(log_path, "a", encoding="utf-8") as f:
+        f.write(json.dumps(obj) + "\n")
+def send(obj):
+    sys.stdout.write(json.dumps(obj) + "\n")
+    sys.stdout.flush()
+state = {"session": None, "prompt_id": None, "perm_id": None, "turn": 0}
+for line in sys.stdin:
+    line = line.strip()
+    if not line:
+        continue
+    try:
+        msg = json.loads(line)
+    except Exception:
+        continue
+    log(msg)
+    method = msg.get("method")
+    mid = msg.get("id")
+    params = msg.get("params") or {}
+    if method is None:
+        if mid is not None and mid == state["perm_id"]:
+            state["perm_id"] = None
+            send({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":state["session"],"update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Permission granted. Done."}}}})
+            send({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":state["session"],"update":{"sessionUpdate":"tool_call_update","toolCallId":"tool-1","status":"completed","content":[{"type":"content","content":{"type":"text","text":"tool finished"}}]}}})
+            if state["prompt_id"] is not None:
+                send({"jsonrpc":"2.0","id":state["prompt_id"],"result":{"stopReason":"end_turn"}})
+                state["prompt_id"] = None
+        continue
+    if method == "initialize":
+        send({"jsonrpc":"2.0","id":mid,"result":{"protocolVersion":1,"agentCapabilities":{"loadSession":True},"authMethods":[]}})
+    elif method == "session/new":
+        state["session"] = "ses_fake_1"
+        send({"jsonrpc":"2.0","id":mid,"result":{"sessionId":"ses_fake_1","configOptions":[{"id":"model","name":"Model","category":"model","type":"select","currentValue":"m1","options":[{"value":"m1","name":"Model One"},{"value":"m2","name":"Model Two"}]}],"modes":{"currentModeId":"build","availableModes":[{"id":"plan","name":"Plan"},{"id":"build","name":"Build"}]}}})
+    elif method == "session/load":
+        send({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":params.get("sessionId"),"update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"REPLAY_SHOULD_NOT_APPEAR"}}}})
+        state["session"] = params.get("sessionId") or "ses_fake_1"
+        send({"jsonrpc":"2.0","id":mid,"result":{"sessionId":state["session"],"configOptions":[{"id":"model","name":"Model","category":"model","type":"select","currentValue":"m2","options":[{"value":"m1","name":"Model One"},{"value":"m2","name":"Model Two"}]}],"modes":{"currentModeId":"build","availableModes":[{"id":"plan","name":"Plan"},{"id":"build","name":"Build"}]}}})
+    elif method == "session/prompt":
+        text = ""
+        for block in params.get("prompt", []):
+            if block.get("type") == "text":
+                text = text + block.get("text", "")
+        state["prompt_id"] = mid
+        state["turn"] = state["turn"] + 1
+        if "CANCEL" in text:
+            send({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":state["session"],"update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"working..."}}}})
+            continue
+        if "FAIL_" in text:
+            counts = state.get("fail_counts") or {}
+            count = counts.get(text, 0)
+            counts[text] = count + 1
+            state["fail_counts"] = counts
+            if "FAIL_ALWAYS" in text or count == 0:
+                state["prompt_id"] = None
+                send({"jsonrpc":"2.0","id":mid,"error":{"code":-32000,"message":"simulated turn failure"}})
+                continue
+        send({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":state["session"],"update":{"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":"Thinking "}}}})
+        send({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":state["session"],"update":{"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":"about it"}}}})
+        send({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":state["session"],"update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Echo: "}}}})
+        send({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":state["session"],"update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":text}}}})
+        send({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":state["session"],"update":{"sessionUpdate":"tool_call","toolCallId":"tool-1","title":"Run check","kind":"execute","status":"in_progress","rawInput":{"command":"echo ok"},"content":[{"type":"content","content":{"type":"text","text":"started"}}]}}})
+        send({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":state["session"],"update":{"sessionUpdate":"plan","entries":[{"content":"Inspect","priority":"high","status":"completed"},{"content":"Apply","priority":"medium","status":"in_progress"}]}}})
+        send({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":state["session"],"update":{"sessionUpdate":"available_commands_update","availableCommands":[{"name":"review","description":"Review changes","input":{"hint":"path"}}]}}})
+        state["perm_id"] = 700 + state["turn"]
+        send({"jsonrpc":"2.0","id":state["perm_id"],"method":"session/request_permission","params":{"sessionId":state["session"],"toolCall":{"toolCallId":"tool-1","title":"Run check","kind":"execute","status":"pending"},"options":[{"optionId":"once","name":"Allow once","kind":"allow_once"},{"optionId":"reject","name":"Reject","kind":"reject_once"}]}})
+    elif method == "session/set_config_option":
+        send({"jsonrpc":"2.0","id":mid,"result":{}})
+    elif method == "session/set_mode":
+        send({"jsonrpc":"2.0","id":mid,"result":{}})
+    elif method == "session/cancel":
+        send({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":state["session"],"update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":" (cancelled)"}}}})
+        if state["prompt_id"] is not None:
+            send({"jsonrpc":"2.0","id":state["prompt_id"],"result":{"stopReason":"cancelled"}})
+            state["prompt_id"] = None
+    else:
+        if mid is not None:
+            send({"jsonrpc":"2.0","id":mid,"error":{"code":-32601,"message":"Unknown method"}})
+"##;
+
+fn fake_acp(root: &Path) -> Result<(PathBuf, PathBuf)> {
+    let script = root.join("fake_acp.py");
+    let log = root.join("fake_acp.log");
+    fs::write(&script, FAKE_ACP)?;
+    Ok((script, log))
+}
+
+fn configure_fake_chat(core: &Workspace, script: &Path, log: &Path) -> Result<()> {
+    let mut preferences = core.store.preferences()?;
+    preferences.chat_agents.insert(
+        "opencode".into(),
+        LaunchConfig {
+            executable: "/usr/bin/python3".into(),
+            args: vec![script.display().to_string(), log.display().to_string()],
+        },
+    );
+    core.store.save_preferences(&preferences)
+}
+
+fn chat_scope(core: &mut Workspace, root: &Path) -> Result<Scope> {
+    let repo = root.join("repo");
+    fs::create_dir_all(&repo)?;
+    let project = core.store.add_project(&repo)?;
+    Ok(Scope {
+        project,
+        worktree: None,
+    })
+}
+
+fn wait_chat(
+    core: &mut Workspace,
+    id: &str,
+    mut predicate: impl FnMut(&ChatThread) -> bool,
+) -> Result<ChatThread> {
+    let until = Instant::now() + Duration::from_secs(8);
+    loop {
+        core.tick()?;
+        if let Some(thread) = core.chat_snapshot(id)
+            && predicate(&thread)
+        {
+            return Ok(thread);
+        }
+        anyhow::ensure!(
+            Instant::now() < until,
+            "Timed out waiting for chat condition; snapshot: {:?}",
+            core.chat_snapshot(id).map(|thread| (
+                thread.status,
+                thread.entries.len(),
+                thread.pending_permission.is_some()
+            ))
+        );
+        thread::sleep(Duration::from_millis(15));
+    }
+}
+
+fn wait_log(path: &Path, predicate: impl Fn(&serde_json::Value) -> bool) -> Result<()> {
+    let until = Instant::now() + Duration::from_secs(8);
+    loop {
+        if let Ok(text) = fs::read_to_string(path)
+            && text
+                .lines()
+                .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+                .any(|value| predicate(&value))
+        {
+            return Ok(());
+        }
+        anyhow::ensure!(
+            Instant::now() < until,
+            "Timed out waiting for a logged ACP message in {}",
+            path.display()
+        );
+        thread::sleep(Duration::from_millis(15));
+    }
+}
+
+#[test]
+fn agent_chat_streams_permissions_config_cancel_and_tasks() -> Result<()> {
+    let root = root()?;
+    let (script, log) = fake_acp(root.path())?;
+    let mut core = Workspace::open(root.path())?;
+    let scope = chat_scope(&mut core, root.path())?;
+    configure_fake_chat(&core, &script, &log)?;
+    let task_id = core.store.save_task(&Task {
+        id: String::new(),
+        project_id: scope.project.clone(),
+        title: "Ship native chat".into(),
+        description: "Use **ACP** for every agent".into(),
+        status: "Todo".into(),
+        priority: "High".into(),
+        assignee: "Unassigned".into(),
+        label: "chat".into(),
+        due_date: String::new(),
+        blocked: false,
+        block_reason: String::new(),
+        next_action: "Run the chat".into(),
+    })?;
+    let update = core.start(
+        scope.clone(),
+        Launch {
+            preset: "opencode".into(),
+            transport: "chat".into(),
+            task: Some(task_id.clone()),
+            prompt: Some("extra context".into()),
+            ..Launch::default()
+        },
+    )?;
+    let id = update
+        .focus
+        .clone()
+        .context("chat session was not focused")?;
+    let started = update
+        .chats
+        .first()
+        .context("chat thread missing")?
+        .1
+        .clone();
+    assert_eq!(started.status, ChatStatus::Connecting);
+    let session = core.store.session(&id)?;
+    assert!(session.is_chat());
+    assert_eq!(session.task_id.as_deref(), Some(task_id.as_str()));
+    assert_eq!(session.title, "OpenCode");
+
+    let pending = wait_chat(&mut core, &id, |thread| thread.pending_permission.is_some())?;
+    assert_eq!(pending.status, ChatStatus::Attention);
+    let first_user = pending
+        .entries
+        .iter()
+        .find(|entry| entry.role == ChatRole::User)
+        .context("initial task prompt missing")?;
+    assert!(first_user.text.contains("Work on Orbit task ORB-1"));
+    assert!(first_user.text.contains("Use **ACP** for every agent"));
+    assert!(first_user.text.contains("extra context"));
+    let thought = pending
+        .entries
+        .iter()
+        .find(|entry| entry.role == ChatRole::Thought)
+        .context("thought missing")?;
+    assert_eq!(thought.text, "Thinking about it");
+    let agent = pending
+        .entries
+        .iter()
+        .find(|entry| entry.role == ChatRole::Agent)
+        .context("agent message missing")?;
+    assert!(agent.text.starts_with("Echo: "));
+    assert!(agent.text.contains("Ship native chat"));
+    let tool = pending
+        .entries
+        .iter()
+        .find_map(|entry| entry.tool.as_ref())
+        .context("tool call missing")?;
+    assert_eq!(tool.status, "in_progress");
+    assert_eq!(tool.kind, "execute");
+    assert_eq!(pending.plan.len(), 2);
+    assert_eq!(pending.commands[0].name, "review");
+    assert_eq!(
+        pending
+            .config_options
+            .iter()
+            .find(|option| option.is_model())
+            .map(|option| option.choices.len()),
+        Some(2)
+    );
+    assert_eq!(pending.modes.len(), 2);
+    assert_eq!(pending.mode.as_deref(), Some("build"));
+    assert_eq!(pending.native_id.as_deref(), Some("ses_fake_1"));
+    assert_eq!(
+        core.store.session(&id)?.native_id.as_deref(),
+        Some("ses_fake_1")
+    );
+    let detail = core.store.task_detail(&task_id)?;
+    assert!(
+        detail
+            .activity
+            .iter()
+            .any(|(text, _)| text.contains("Started OpenCode")),
+        "{:?}",
+        detail.activity
+    );
+
+    let permission = pending.pending_permission.clone().unwrap();
+    core.respond_chat_permission(&id, permission.request_id.clone(), Some("once".into()))?;
+    let ready = wait_chat(&mut core, &id, |thread| {
+        thread.status == ChatStatus::Ready && thread.pending_permission.is_none()
+    })?;
+    let last_agent = ready
+        .entries
+        .iter()
+        .rev()
+        .find(|entry| entry.role == ChatRole::Agent)
+        .context("final agent message missing")?;
+    assert!(last_agent.text.contains("Permission granted. Done."));
+    let tool = ready
+        .entries
+        .iter()
+        .find_map(|entry| entry.tool.as_ref())
+        .context("tool call missing")?;
+    assert_eq!(tool.status, "completed");
+    wait_log(&log, |value| {
+        value.get("method").is_none()
+            && value["result"]["outcome"]["outcome"] == "selected"
+            && value["result"]["outcome"]["optionId"] == "once"
+    })?;
+
+    core.set_chat_config(&id, "model", "m2")?;
+    wait_log(&log, |value| {
+        value["method"] == "session/set_config_option" && value["params"]["value"] == "m2"
+    })?;
+    let configured = wait_chat(&mut core, &id, |thread| {
+        thread
+            .config_options
+            .iter()
+            .find(|option| option.is_model())
+            .is_some_and(|option| option.current_value == "m2")
+    })?;
+    assert_eq!(
+        configured
+            .config_options
+            .iter()
+            .find(|option| option.is_model())
+            .unwrap()
+            .current_value,
+        "m2"
+    );
+    core.set_chat_mode(&id, "plan")?;
+    wait_log(&log, |value| {
+        value["method"] == "session/set_mode" && value["params"]["modeId"] == "plan"
+    })?;
+    let planned = wait_chat(&mut core, &id, |thread| {
+        thread.mode.as_deref() == Some("plan")
+    })?;
+    assert_eq!(planned.active_mode_name().as_deref(), Some("Plan"));
+
+    let sent = core.send_chat(&id, "CANCEL turn")?;
+    assert_eq!(sent.chats[0].1.status, ChatStatus::Working);
+    core.cancel_chat(&id)?;
+    let cancelled = wait_chat(&mut core, &id, |thread| {
+        thread.status == ChatStatus::Ready && !thread.cancelling
+    })?;
+    assert!(
+        cancelled
+            .entries
+            .iter()
+            .any(|entry| entry.text.contains("(cancelled)")),
+        "{:?}",
+        cancelled
+            .entries
+            .iter()
+            .map(|entry| &entry.text)
+            .collect::<Vec<_>>()
+    );
+    wait_log(&log, |value| value["method"] == "session/cancel")?;
+
+    let busy = match core.start(
+        scope.clone(),
+        Launch {
+            preset: "opencode".into(),
+            transport: "chat".into(),
+            ..Launch::default()
+        },
+    ) {
+        Ok(_) => anyhow::bail!("concurrent chat launch should warn"),
+        Err(error) => error,
+    };
+    assert!(
+        busy.to_string().starts_with("Another Agent Session"),
+        "{busy}"
+    );
+    let concurrent = core.start(
+        scope.clone(),
+        Launch {
+            preset: "opencode".into(),
+            transport: "chat".into(),
+            concurrent: true,
+            ..Launch::default()
+        },
+    )?;
+    let second = concurrent.focus.context("concurrent chat missing")?;
+    assert_ne!(second, id);
+    core.stop(&second)?;
+    core.shutdown()
+}
+
+#[test]
+fn agent_chat_persists_and_resumes_native_conversation() -> Result<()> {
+    let root = root()?;
+    let (script, log) = fake_acp(root.path())?;
+    let mut core = Workspace::open(root.path())?;
+    let scope = chat_scope(&mut core, root.path())?;
+    configure_fake_chat(&core, &script, &log)?;
+    let id = core
+        .start(
+            scope.clone(),
+            Launch {
+                preset: "opencode".into(),
+                transport: "chat".into(),
+                prompt: Some("hello".into()),
+                ..Launch::default()
+            },
+        )?
+        .focus
+        .context("chat session missing")?;
+    let pending = wait_chat(&mut core, &id, |thread| thread.pending_permission.is_some())?;
+    let permission = pending.pending_permission.clone().unwrap();
+    core.respond_chat_permission(&id, permission.request_id, Some("once".into()))?;
+    let ready = wait_chat(&mut core, &id, |thread| {
+        thread.status == ChatStatus::Ready && thread.pending_permission.is_none()
+    })?;
+    let entry_count = ready.entries.len();
+    let persisted = core
+        .store
+        .chat_thread(&id)?
+        .context("chat transcript was not persisted")?;
+    assert_eq!(persisted.entries.len(), entry_count);
+    let native = core
+        .store
+        .session(&id)?
+        .native_id
+        .context("native chat id missing")?;
+    assert_eq!(native, "ses_fake_1");
+    let before = persisted.entries.clone();
+    core.shutdown()?;
+
+    let mut core = Workspace::open(root.path())?;
+    let session = core.store.session(&id)?;
+    assert_eq!(session.status, "exited");
+    assert!(session.resume_pending);
+    assert!(session.is_chat());
+    assert_eq!(
+        core.store
+            .chat_thread(&id)?
+            .map(|thread| thread.entries.len()),
+        Some(entry_count)
+    );
+    let reopened = core.show_session(&id)?;
+    assert_eq!(reopened.focus.as_deref(), Some(id.as_str()));
+    assert_eq!(
+        reopened.chats.first().map(|(_, thread)| thread.status),
+        Some(ChatStatus::Connecting)
+    );
+    let resumed = wait_chat(&mut core, &id, |thread| thread.status == ChatStatus::Ready)?;
+    assert_eq!(resumed.native_id.as_deref(), Some(native.as_str()));
+    assert_eq!(resumed.entries.len(), entry_count);
+    for (old, new) in before.iter().zip(resumed.entries.iter()) {
+        assert_eq!(old.id, new.id);
+        assert_eq!(old.text, new.text);
+    }
+    assert!(
+        !resumed
+            .entries
+            .iter()
+            .any(|entry| entry.text.contains("REPLAY_SHOULD_NOT_APPEAR"))
+    );
+    assert_eq!(
+        resumed
+            .config_options
+            .iter()
+            .find(|option| option.is_model())
+            .map(|option| option.current_value.as_str()),
+        Some("m2")
+    );
+    assert_eq!(core.store.session(&id)?.status, "running");
+    wait_log(&log, |value| {
+        value["method"] == "session/load" && value["params"]["sessionId"] == native
+    })?;
+    core.shutdown()
+}
+
+#[test]
+#[ignore = "requires the locally installed OpenCode CLI"]
+fn real_opencode_acp_handshake_when_installed() -> Result<()> {
+    if agent::resolve("opencode").is_none() {
+        return Ok(());
+    }
+    let root = root()?;
+    let mut core = Workspace::open(root.path())?;
+    let scope = chat_scope(&mut core, root.path())?;
+    let id = core
+        .start(
+            scope,
+            Launch {
+                preset: "opencode".into(),
+                transport: "chat".into(),
+                ..Launch::default()
+            },
+        )?
+        .focus
+        .context("chat session missing")?;
+    let ready = wait_chat(&mut core, &id, |thread| {
+        matches!(thread.status, ChatStatus::Ready | ChatStatus::Error)
+    })?;
+    assert_eq!(ready.status, ChatStatus::Ready, "{:?}", ready.error);
+    assert!(
+        ready
+            .native_id
+            .as_deref()
+            .is_some_and(|id| id.starts_with("ses_")),
+        "{:?}",
+        ready.native_id
+    );
+    assert!(
+        !ready.config_options.is_empty(),
+        "model/config options missing"
+    );
+    core.shutdown()
+}
+
+#[test]
+#[ignore = "requires the locally installed Antigravity CLI"]
+fn real_antigravity_acp_handshake_when_installed() -> Result<()> {
+    if agent::resolve("agy").is_none() {
+        return Ok(());
+    }
+    let root = root()?;
+    let mut core = Workspace::open(root.path())?;
+    let scope = chat_scope(&mut core, root.path())?;
+    let id = core
+        .start(
+            scope,
+            Launch {
+                preset: "antigravity".into(),
+                transport: "chat".into(),
+                ..Launch::default()
+            },
+        )?
+        .focus
+        .context("chat session missing")?;
+    let ready = wait_chat(&mut core, &id, |thread| {
+        matches!(thread.status, ChatStatus::Ready | ChatStatus::Error)
+    })?;
+    assert_eq!(ready.status, ChatStatus::Ready, "{:?}", ready.error);
+    assert!(
+        ready.native_id.is_some(),
+        "Antigravity did not return a session id"
+    );
+    assert!(
+        ready.config_options.iter().any(|option| option.is_model()),
+        "Antigravity model options were not parsed from legacy models"
+    );
+    core.shutdown()
+}
+
+#[test]
+fn agent_chat_reports_turn_errors_supports_retry_and_dismiss() -> Result<()> {
+    let root = root()?;
+    let (script, log) = fake_acp(root.path())?;
+    let mut core = Workspace::open(root.path())?;
+    let scope = chat_scope(&mut core, root.path())?;
+    configure_fake_chat(&core, &script, &log)?;
+    let id = core
+        .start(
+            scope,
+            Launch {
+                preset: "opencode".into(),
+                transport: "chat".into(),
+                ..Launch::default()
+            },
+        )?
+        .focus
+        .context("chat session missing")?;
+    wait_chat(&mut core, &id, |thread| thread.status == ChatStatus::Ready)?;
+    let sent = core.send_chat(&id, "FAIL_ONCE please")?;
+    assert_eq!(sent.chats[0].1.status, ChatStatus::Working);
+    let failed = wait_chat(&mut core, &id, |thread| {
+        thread.status == ChatStatus::Ready && thread.turn_error.is_some()
+    })?;
+    assert_eq!(failed.turn_error.as_deref(), Some("simulated turn failure"));
+    assert!(failed.pending_permission.is_none());
+
+    let retried = core.retry_chat(&id)?;
+    assert_eq!(retried.chats[0].1.status, ChatStatus::Working);
+    assert!(retried.chats[0].1.turn_error.is_none());
+    assert_eq!(
+        retried.chats[0]
+            .1
+            .entries
+            .iter()
+            .filter(|entry| entry.role == ChatRole::User)
+            .count(),
+        1
+    );
+    let pending = wait_chat(&mut core, &id, |thread| thread.pending_permission.is_some())?;
+    let permission = pending.pending_permission.clone().unwrap();
+    core.respond_chat_permission(&id, permission.request_id, Some("once".into()))?;
+    let completed = wait_chat(&mut core, &id, |thread| {
+        thread.status == ChatStatus::Ready && thread.pending_permission.is_none()
+    })?;
+    assert!(completed.turn_error.is_none());
+    assert!(
+        completed.entries.iter().any(|entry| {
+            entry.role == ChatRole::Agent && entry.text.contains("Echo: FAIL_ONCE please")
+        }),
+        "{:?}",
+        completed
+            .entries
+            .iter()
+            .map(|entry| (&entry.role, &entry.text))
+            .collect::<Vec<_>>()
+    );
+    let log_text = fs::read_to_string(&log)?;
+    let prompt_count = log_text
+        .lines()
+        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+        .filter(|value| {
+            value["method"] == "session/prompt"
+                && value["params"]["prompt"][0]["text"]
+                    .as_str()
+                    .is_some_and(|text| text.contains("FAIL_ONCE"))
+        })
+        .count();
+    assert_eq!(prompt_count, 2);
+
+    core.send_chat(&id, "FAIL_ALWAYS")?;
+    let failed_again = wait_chat(&mut core, &id, |thread| {
+        thread.status == ChatStatus::Ready && thread.turn_error.is_some()
+    })?;
+    assert_eq!(
+        failed_again.turn_error.as_deref(),
+        Some("simulated turn failure")
+    );
+    let cleared = core.clear_chat_turn_error(&id)?;
+    assert!(cleared.chats[0].1.turn_error.is_none());
+    core.shutdown()
 }

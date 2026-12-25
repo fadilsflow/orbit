@@ -17,7 +17,7 @@ use std::{
     collections::{HashMap, HashSet},
     io::Read,
     os::unix::fs::OpenOptionsExt,
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::mpsc::{self, Sender},
     time::{Duration, Instant},
 };
@@ -34,6 +34,7 @@ use rune::{
 use rune_kit::shell::{PaneMotion, PaneState, SidebarPeek, SidebarToggle, SplitView};
 
 use crate::{
+    chat::ChatThread,
     domain::{PRESETS, Preferences},
     git,
     layout::{Direction, Layout},
@@ -49,6 +50,7 @@ use terminal::Painted;
 enum View {
     #[default]
     Terminal,
+    Chat,
     Tasks,
     Settings,
     Control,
@@ -108,6 +110,19 @@ struct State {
     panes_initialized: bool,
 
     data: Data,
+    chat_threads: HashMap<String, ChatThread>,
+    active_chat: Option<String>,
+    chat_input: TextEdit,
+    chat_sections: HashMap<String, bool>,
+    chat_unfollowed: bool,
+    chat_unseen: bool,
+    chat_menu_index: usize,
+    chat_menu_draft: String,
+    chat_menu_dismissed: Option<String>,
+    chat_file_root: Option<PathBuf>,
+    chat_files: Vec<(String, bool)>,
+    chat_queue: Vec<String>,
+    chat_scroll: bool,
     scope: Option<Scope>,
     layout: Layout,
     frames: HashMap<String, Frame>,
@@ -183,24 +198,34 @@ impl State {
             self.sync_shortcut_recorders();
             self.ready = true;
             avatar::refresh(self);
+            self.chat_threads
+                .retain(|id, _| self.data.sessions.iter().any(|session| &session.id == id));
+            if self.active_chat.as_ref().is_some_and(|id| {
+                !self
+                    .data
+                    .sessions
+                    .iter()
+                    .any(|session| &session.id == id && !session.archived)
+            }) {
+                self.active_chat = None;
+                self.chat_input = TextEdit::new("");
+                self.chat_sections.clear();
+            }
             if old_theme != self.data.preferences.theme {
                 tx.set_color_scheme(color_scheme(&self.data.preferences.theme));
             }
         }
-        if update.reset_scope {
-            self.scope = None;
-            self.layout = Layout::default();
-            self.git = None;
-            self.diff = None;
+        for (id, thread) in update.chats {
+            if self.active_chat.as_deref() == Some(id.as_str()) {
+                if self.chat_unfollowed {
+                    self.chat_unseen = true;
+                } else {
+                    self.chat_scroll = true;
+                }
+            }
+            self.chat_threads.insert(id, thread);
         }
-        if update.cleared_history {
-            self.frames.retain(|id, _| {
-                self.data
-                    .sessions
-                    .iter()
-                    .any(|s| s.id == *id && s.status == "running")
-            });
-        }
+        self.flush_chat_queue();
         if let Some((scope, layout)) = update.workspace
             && (!automatic || self.scope.as_ref() == Some(&scope))
         {
@@ -284,10 +309,35 @@ impl State {
         if let Some(message) = update.message {
             self.notice = Some(message);
         }
-        if let Some(id) = update.focus
-            && self.view == View::Terminal
-        {
-            tx.focus(format!("terminal-{id}"), false);
+        if let Some(id) = update.focus {
+            let chat = self
+                .data
+                .sessions
+                .iter()
+                .find(|session| session.id == id)
+                .is_some_and(|session| session.is_chat());
+            if chat {
+                if self.active_chat.as_deref() != Some(id.as_str()) {
+                    self.chat_input = TextEdit::new("");
+                    self.chat_sections.clear();
+                    self.chat_menu_draft.clear();
+                    self.chat_menu_dismissed = None;
+                    self.chat_queue.clear();
+                    self.chat_unfollowed = false;
+                    self.chat_unseen = false;
+                }
+                self.active_chat = Some(id.clone());
+                self.set_view(View::Chat);
+                self.chat_unfollowed = false;
+                self.chat_unseen = false;
+                self.chat_scroll = true;
+                tx.focus("chat-composer-input", false);
+            } else if self.view == View::Terminal {
+                tx.focus(format!("terminal-{id}"), false);
+            }
+        }
+        if self.view == View::Chat || self.active_chat.is_some() {
+            self.refresh_chat_files();
         }
     }
 
@@ -435,6 +485,13 @@ impl State {
         self.dialog = Some(dialogs::new_session(self, project));
     }
 
+    fn open_new_chat_for(&mut self, project: Option<String>) {
+        self.close_menus();
+        self.picker_project.close();
+        self.picker_agent.close();
+        self.dialog = Some(dialogs::new_chat(self, project));
+    }
+
     fn close_menus(&mut self) {
         for menu in self.quick_launch.values_mut() {
             menu.close();
@@ -537,13 +594,18 @@ impl State {
             options.parent = self.layout.focus.clone();
         }
         self.scope = Some(scope.clone());
-        self.set_view(View::Terminal);
+        if !options.is_chat() {
+            self.set_view(View::Terminal);
+        } else {
+            self.set_view(View::Chat);
+        }
         let retry_scope = scope.clone();
         self.request(move |core| {
             match core.start(
                 scope,
                 Launch {
                     preset: options.preset.clone(),
+                    transport: options.transport.clone(),
                     title: options.title.clone(),
                     custom: options.custom.clone(),
                     task: options.task.clone(),
@@ -567,10 +629,202 @@ impl State {
         });
     }
 
+    fn open_session(&mut self, id: String) {
+        let Some(session) = self
+            .data
+            .sessions
+            .iter()
+            .find(|session| session.id == id)
+            .cloned()
+        else {
+            return;
+        };
+        if session.is_chat() {
+            self.show_session(id);
+            return;
+        }
+        if session.resume_pending
+            || (session.status == "exited"
+                && matches!(
+                    session.agent_state(self.agents.get(&id)),
+                    Some(crate::domain::AgentState::Done | crate::domain::AgentState::Stopped)
+                )
+                && session.native_id.is_some())
+        {
+            self.request(move |core| core.restart(&id, true, false));
+        } else {
+            self.show_session(id);
+        }
+    }
+
     fn show_session(&mut self, id: String) {
         self.active_file_tab = None;
+        let chat = self
+            .data
+            .sessions
+            .iter()
+            .find(|session| session.id == id)
+            .is_some_and(|session| session.is_chat());
+        if chat {
+            if self.active_chat.as_deref() != Some(id.as_str()) {
+                self.chat_input = TextEdit::new("");
+                self.chat_sections.clear();
+                self.chat_menu_draft.clear();
+                self.chat_menu_dismissed = None;
+                self.chat_queue.clear();
+                self.chat_unfollowed = false;
+                self.chat_unseen = false;
+            }
+            self.active_chat = Some(id.clone());
+            self.set_view(View::Chat);
+            self.chat_unfollowed = false;
+            self.chat_unseen = false;
+            self.chat_scroll = true;
+            self.request(move |core| core.show_session(&id));
+            return;
+        }
         self.set_view(View::Terminal);
         self.request(move |core| core.show_session(&id));
+    }
+
+    fn send_chat_message(&mut self, tx: &mut Tx) {
+        let Some(id) = self.active_chat.clone() else {
+            self.notice = Some("Start a chat before sending a message".into());
+            return;
+        };
+        let text = self.chat_input.text.trim().to_owned();
+        if text.is_empty() {
+            return;
+        }
+        self.chat_input = TextEdit::new("");
+        self.chat_menu_draft.clear();
+        self.chat_menu_dismissed = None;
+        self.chat_menu_index = 0;
+        self.chat_unfollowed = false;
+        self.chat_unseen = false;
+        self.chat_scroll = true;
+        let queue = self.chat_threads.get(&id).is_some_and(|thread| {
+            thread.status == crate::chat::ChatStatus::Working || thread.pending_permission.is_some()
+        });
+        if queue {
+            self.chat_queue.push(text);
+        } else {
+            self.request(move |core| core.send_chat(&id, &text));
+        }
+        tx.focus("chat-composer-input", false);
+    }
+
+    fn flush_chat_queue(&mut self) {
+        let Some(id) = self.active_chat.clone() else {
+            return;
+        };
+        let ready = self.chat_threads.get(&id).is_some_and(|thread| {
+            thread.status == crate::chat::ChatStatus::Ready && thread.pending_permission.is_none()
+        });
+        if !ready || self.chat_queue.is_empty() {
+            return;
+        }
+        let text = self.chat_queue.remove(0);
+        self.chat_unfollowed = false;
+        self.chat_unseen = false;
+        self.chat_scroll = true;
+        self.request(move |core| core.send_chat(&id, &text));
+    }
+
+    fn remove_queued_chat(&mut self, index: usize) {
+        if index < self.chat_queue.len() {
+            self.chat_queue.remove(index);
+        }
+    }
+
+    fn retry_chat(&mut self, tx: &mut Tx) {
+        let Some(id) = self.active_chat.clone() else {
+            return;
+        };
+        self.chat_unfollowed = false;
+        self.chat_unseen = false;
+        self.chat_scroll = true;
+        self.chat_sections.clear();
+        self.request(move |core| core.retry_chat(&id));
+        tx.focus("chat-composer-input", false);
+    }
+
+    fn dismiss_chat_turn_error(&mut self) {
+        let Some(id) = self.active_chat.clone() else {
+            return;
+        };
+        self.request(move |core| core.clear_chat_turn_error(&id));
+    }
+
+    fn jump_chat_latest(&mut self) {
+        self.chat_unfollowed = false;
+        self.chat_unseen = false;
+        self.chat_scroll = true;
+    }
+
+    fn toggle_chat_section(&mut self, key: &str, default_open: bool) {
+        let entry = self
+            .chat_sections
+            .entry(key.to_owned())
+            .or_insert(default_open);
+        *entry = !*entry;
+    }
+
+    fn refresh_chat_files(&mut self) {
+        let session = self
+            .active_chat
+            .as_ref()
+            .and_then(|id| self.data.sessions.iter().find(|session| &session.id == id));
+        let project_id = session
+            .map(|session| session.project_id.clone())
+            .or_else(|| self.scope.as_ref().map(|scope| scope.project.clone()));
+        let worktree = session
+            .and_then(|session| session.worktree.clone())
+            .or_else(|| self.scope.as_ref().and_then(|scope| scope.worktree.clone()));
+        let Some(project) = project_id
+            .as_deref()
+            .and_then(|id| self.data.projects.iter().find(|project| project.id == id))
+        else {
+            return;
+        };
+        let root = worktree.unwrap_or_else(|| project.path.clone());
+        if self.chat_file_root.as_ref() == Some(&root) {
+            return;
+        }
+        self.chat_files = collect_mention_paths(&root);
+        self.chat_file_root = Some(root);
+    }
+
+    fn cancel_chat(&mut self) {
+        let Some(id) = self.active_chat.clone() else {
+            return;
+        };
+        self.request(move |core| core.cancel_chat(&id));
+    }
+
+    fn respond_chat_permission(
+        &mut self,
+        session: String,
+        request_id: serde_json::Value,
+        option_id: Option<String>,
+    ) {
+        self.request(move |core| {
+            core.respond_chat_permission(&session, request_id.clone(), option_id.clone())
+        });
+    }
+
+    fn set_chat_config(&mut self, config_id: String, value: String) {
+        let Some(id) = self.active_chat.clone() else {
+            return;
+        };
+        self.request(move |core| core.set_chat_config(&id, &config_id, &value));
+    }
+
+    fn set_chat_mode(&mut self, mode_id: String) {
+        let Some(id) = self.active_chat.clone() else {
+            return;
+        };
+        self.request(move |core| core.set_chat_mode(&id, &mode_id));
     }
 
     fn choose_tab(&mut self, id: &str, tx: &mut Tx) {
@@ -951,10 +1205,10 @@ fn service(root: PathBuf, handle: AppHandle<State>) -> Result<Sender<Request>> {
             }
             let mut last_tick = Instant::now();
             loop {
-                let wait = if core.terminals.live.is_empty() {
-                    Duration::from_secs(10)
-                } else {
+                let wait = if core.has_live_work() {
                     Duration::from_millis(12).saturating_sub(last_tick.elapsed())
+                } else {
+                    Duration::from_secs(10)
                 };
                 match receive.recv_timeout(wait) {
                     Ok(Request::Run(operation)) => {
@@ -982,9 +1236,7 @@ fn service(root: PathBuf, handle: AppHandle<State>) -> Result<Sender<Request>> {
                     }
                     Err(mpsc::RecvTimeoutError::Timeout) => {}
                 }
-                if !core.terminals.live.is_empty()
-                    && last_tick.elapsed() >= Duration::from_millis(12)
-                {
+                if core.has_live_work() && last_tick.elapsed() >= Duration::from_millis(12) {
                     last_tick = Instant::now();
                     match core.tick() {
                         Ok(update) if is_empty(&update) => {}
@@ -1010,12 +1262,68 @@ fn is_empty(update: &Update) -> bool {
         && update.selected_task.is_none()
         && update.diff.is_none()
         && update.preview.is_none()
+        && update.chats.is_empty()
         && !update.committed
         && update.exits.is_empty()
         && !update.cleared_history
         && !update.reset_scope
         && update.focus.is_none()
         && update.message.is_none()
+}
+
+fn collect_mention_paths(root: &Path) -> Vec<(String, bool)> {
+    let mut entries = Vec::new();
+    collect_mention_dir(root, root, 0, &mut entries);
+    entries.sort_by_key(|(path, _)| path.to_lowercase());
+    entries.truncate(600);
+    entries
+}
+
+fn collect_mention_dir(
+    root: &Path,
+    directory: &Path,
+    depth: usize,
+    entries: &mut Vec<(String, bool)>,
+) {
+    if depth > 4 || entries.len() >= 600 {
+        return;
+    }
+    let Ok(children) = std::fs::read_dir(directory) else {
+        return;
+    };
+    let mut children: Vec<_> = children.flatten().collect();
+    children.sort_by_key(|entry| entry.file_name().to_string_lossy().to_lowercase());
+    for child in children {
+        if entries.len() >= 600 {
+            break;
+        }
+        let name = child.file_name();
+        let name = name.to_string_lossy();
+        if name.starts_with('.')
+            || matches!(
+                name.as_ref(),
+                "node_modules" | "target" | "dist" | "build" | "vendor" | "coverage"
+            )
+        {
+            continue;
+        }
+        let Ok(kind) = child.file_type() else {
+            continue;
+        };
+        if kind.is_symlink() {
+            continue;
+        }
+        let path = child.path();
+        let Some(relative) = path.strip_prefix(root).ok().and_then(|path| path.to_str()) else {
+            continue;
+        };
+        if kind.is_dir() {
+            entries.push((relative.to_owned(), true));
+            collect_mention_dir(root, &path, depth + 1, entries);
+        } else if kind.is_file() {
+            entries.push((relative.to_owned(), false));
+        }
+    }
 }
 
 fn color_scheme(theme: &str) -> rune::ColorScheme {
@@ -1026,8 +1334,14 @@ fn color_scheme(theme: &str) -> rune::ColorScheme {
     }
 }
 
-fn poll(s: &mut State, _now: f64, _tx: &mut Tx) -> bool {
+fn poll(s: &mut State, _now: f64, tx: &mut Tx) -> bool {
     let mut changed = false;
+    if s.chat_scroll {
+        s.chat_scroll = false;
+        if !s.chat_unfollowed {
+            tx.scroll_into_view("chat-end");
+        }
+    }
     if s.panes_initialized && s.sidebar_pane.is_open() == s.data.preferences.sidebar_collapsed {
         let collapsed = !s.sidebar_pane.is_open();
         s.data.preferences.sidebar_collapsed = collapsed;
@@ -1298,6 +1612,7 @@ fn workspace_shell(state: &State, p: &Paint, cx: &Cx<State>, layer: &mut Vec<El>
     main = main.child(
         match state.view {
             View::Terminal => terminal::workspace(state, *p),
+            View::Chat => panels::chat(state, *p, cx.window_width() < 900.0),
             View::Tasks => panels::tasks(state, *p, cx.window_width() < 980.0),
             View::Control => panels::control(state, *p),
             View::Settings => unreachable!("settings uses its own shell"),
@@ -1496,6 +1811,25 @@ fn palette_items(state: &State) -> Vec<PaletteItem> {
             .icon(&icons::PLUS)
             .aliases(&["terminal", "shell", "agent"]),
     );
+    items.push(
+        PaletteItem::new("workspace:new-chat", "New Agent Chat…", "Chat")
+            .icon(&icons::SPEECH_BUBBLE)
+            .aliases(&["agent", "chat", "acp"]),
+    );
+    for (preset, name) in PRESETS {
+        if !crate::agent::is_provider(preset) {
+            continue;
+        }
+        items.push(
+            PaletteItem::new(
+                format!("chat:{preset}"),
+                format!("Chat with {name}"),
+                "Chat",
+            )
+            .icon(design::provider_glyph(preset))
+            .aliases(&["agent", "chat", "acp", "launch"]),
+        );
+    }
     for command in &state.data.commands {
         if command.project_id.as_ref().is_none_or(|project| {
             state
@@ -1532,6 +1866,7 @@ fn palette_items(state: &State) -> Vec<PaletteItem> {
     }
     for (id, title, icon, action) in [
         ("view:terminal", "Terminal", &icons::TERMINAL, "Terminal"),
+        ("view:chat", "Agent Chat", &icons::SPEECH_BUBBLE, "Chat"),
         ("view:tasks", "Tasks", &icons::CHECKLIST, "Tasks"),
         ("view:control", "Control Center", &icons::STATUS, "Control"),
         (
@@ -1598,8 +1933,18 @@ fn run_palette_item(s: &mut State, id: &str, tx: &mut Tx) {
         s.dialog = Some(Dialog::new(Form::Worktree, &["", "HEAD"]));
     } else if id == "workspace:new-session" {
         s.open_new_session_for(None);
+    } else if id == "workspace:new-chat" {
+        s.open_new_chat_for(None);
+    } else if let Some(preset) = id.strip_prefix("chat:") {
+        s.launch(Launch {
+            preset: preset.into(),
+            transport: "chat".into(),
+            ..Launch::default()
+        });
     } else if id == "view:terminal" {
         s.set_view(View::Terminal);
+    } else if id == "view:chat" {
+        s.set_view(View::Chat);
     } else if id == "view:tasks" {
         s.set_view(View::Tasks);
     } else if id == "view:control" {

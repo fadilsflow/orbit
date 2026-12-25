@@ -7,6 +7,12 @@ Use Rune, Rune Kit, and Anomaly's shared `anomaly-rune-ui` layer with the shared
 - Follow the [Tasks reference](../RAXZA-Orbit-Tasks-v6.html) for list and board, filters beside search, custom workflow states, and the task detail sheet.
 - Open Settings in its own sidebar context and restore the previous workspace on return.
 
+## Agent Chat
+
+- The Chat view sits beside Terminal, Tasks, and Control Center and uses the same sidebar session list. Mirror the Troupe timeline in a centered reading column (768 pt): user bubbles with copy/edit actions; a per-turn activity disclosure (`Working…` / `Worked for Ns` with `+N −M` and `needs attention`) wrapping work-run groups summarized like `Thought 2 times, ran 1 command`; consolidated `Thought` groups that auto-open while streaming; compact tool rows with kind icons, human verbs, diff stats, inline edit diff blocks and expandable results; the final assistant reply outside the activity with copy/retry actions; a collapsible Plan panel with priority pills and completion counts; and a jump-to-latest control when the reader scrolls away.
+- Compose in the Troupe-style tray: auto-growing `TextArea` (Enter submits, Shift+Enter newlines), slash-command and `@` file-mention completion menus with Up/Down/Enter/Tab navigation, queued prompt panel while a turn runs, model/mode/config chips, a context-window indicator with usage details and optional compact action, and a foot row with the checkout/worktree/branch. Embed approval, failed-turn, and stopped-chat docks at the top of the composer card; approvals use grouped allow/others/reject controls with a cancel-request fallback.
+- Empty chats use the start hero (`What should we do in {project}?`) and no-project state offers every installed coding agent. Keep chat shells consistent with workspace surfaces: shared radii, type ramp, focus rings, reduced motion, and keyboard-reachable controls.
+
 ## Unified session sidebar
 
 See the [sidebar reference](../orbit-unified-sidebar.html).

@@ -60,6 +60,7 @@ pub(super) enum Form {
     Workflow(Workflow),
     DeleteWorkflow(String),
     Preset(String),
+    ChatAgent(String),
     Typography,
     Quick(Option<QuickCommand>),
     ClearScrollback,
@@ -110,6 +111,7 @@ fn title(form: &Form) -> &str {
         Form::ProjectName(_) => "Rename project",
         Form::RemoveProject(_) => "Remove project?",
         Form::Appearance(_) => "Project appearance",
+        Form::NewSession(draft) if draft.is_chat() => "New chat",
         Form::NewSession(_) => "New session",
         Form::Custom => "Run a command",
         Form::Worktree => "Create worktree",
@@ -137,6 +139,7 @@ fn title(form: &Form) -> &str {
         Form::Workflow(_) => "Workflow state",
         Form::DeleteWorkflow(_) => "Delete workflow state?",
         Form::Preset(_) => "Configure executable",
+        Form::ChatAgent(_) => "Configure chat agent",
         Form::Typography => "Terminal typography",
         Form::Quick(_) => "Quick command",
         Form::ClearScrollback => "Clear exited scrollback?",
@@ -148,6 +151,18 @@ pub(super) fn new_session(s: &State, project: Option<String>) -> Dialog {
         Form::NewSession(NewSessionDraft {
             project: project.or_else(|| new_session::default_project(s)),
             preset: new_session::default_preset(s),
+            transport: "terminal".into(),
+        }),
+        &[""],
+    )
+}
+
+pub(super) fn new_chat(s: &State, project: Option<String>) -> Dialog {
+    Dialog::new(
+        Form::NewSession(NewSessionDraft {
+            project: project.or_else(|| new_session::default_project(s)),
+            preset: new_session::default_chat_preset(s),
+            transport: "chat".into(),
         }),
         &[""],
     )
@@ -243,6 +258,7 @@ fn contact_fields(form: &Form) -> Vec<(&str, bool)> {
         Form::StartTask(_) => vec![
             ("Provider (codex, claude, antigravity, opencode)", false),
             ("Additional context", true),
+            ("Transport (terminal or chat)", false),
         ],
         Form::Workflow(_) => vec![
             ("Name", false),
@@ -250,7 +266,9 @@ fn contact_fields(form: &Form) -> Vec<(&str, bool)> {
             ("Symbol", false),
             ("Closed (yes or no)", false),
         ],
-        Form::Preset(_) => vec![("Executable", false), ("Arguments, one per line", true)],
+        Form::Preset(_) | Form::ChatAgent(_) => {
+            vec![("Executable", false), ("Arguments, one per line", true)]
+        }
         Form::Typography => vec![
             ("Font family", false),
             ("Font size", false),
@@ -292,6 +310,7 @@ fn confirm_label(form: &Form) -> &'static str {
         Form::RemoveWorktree(_) | Form::RemoveProject(_) => "Remove",
         Form::DiscardGitFile(_) => "Discard",
         Form::ClearScrollback => "Clear",
+        Form::NewSession(draft) if draft.is_chat() => "Start chat",
         Form::NewSession(_) => "Start session",
         _ => "Save",
     }
@@ -304,7 +323,7 @@ pub(super) fn mount(s: &State, p: &Paint, layer: &mut Vec<El>) {
     if let Form::NewSession(draft) = &d.form {
         // A picker's listbox opens over the modal that holds it, so it mounts after it.
         let mut popups = Vec::new();
-        let panel = ModalPanel::new("new-session-panel", "New session", ModalWidth::Medium)
+        let panel = ModalPanel::new("new-session-panel", title(&d.form), ModalWidth::Medium)
             .body(new_session::view(s, d, draft, *p, &mut popups))
             .button(
                 Button::new("Cancel")
@@ -319,7 +338,7 @@ pub(super) fn mount(s: &State, p: &Paint, layer: &mut Vec<El>) {
                     .key("dialog-cancel"),
             )
             .button(
-                Button::new("Start session")
+                Button::new(confirm_label(&d.form))
                     .tone(ButtonTone::Primary)
                     .size(ButtonSize::Regular)
                     .on_press(|s: &mut State| submit(s))
@@ -370,8 +389,8 @@ pub(super) fn mount(s: &State, p: &Paint, layer: &mut Vec<El>) {
         }
         Form::Stop(_) => {
             body = body.child(
-                Callout::danger("dialog-warning", "Stop this process?")
-                    .description("The process and its children will be stopped. You can reopen the session from history.")
+                Callout::danger("dialog-warning", "Stop this agent?")
+                    .description("The agent process and its children will be stopped. You can reopen the session from history.")
                     .build(*p),
             );
         }
@@ -728,8 +747,14 @@ fn submit(s: &mut State) {
         }
         Form::StartTask(id) => {
             let (preset, prompt, task) = (value(0).trim().to_owned(), value(1), id.clone());
+            let transport = if value(2).trim().eq_ignore_ascii_case("chat") {
+                "chat"
+            } else {
+                "terminal"
+            };
             s.launch(Launch {
                 preset,
+                transport: transport.into(),
                 prompt: Some(prompt),
                 task: Some(task),
                 ..Launch::default()
@@ -753,6 +778,27 @@ fn submit(s: &mut State) {
                 let entry = settings.presets.entry(id).or_default();
                 entry.executable = executable.trim().into();
                 entry.args = args.lines().map(str::to_owned).collect();
+            });
+        }
+        Form::ChatAgent(id) => {
+            let (id, executable, args) = (id.clone(), value(0), value(1));
+            s.preferences(move |settings| {
+                if executable.trim().is_empty() {
+                    settings.chat_agents.remove(&id);
+                } else {
+                    settings.chat_agents.insert(
+                        id,
+                        crate::domain::LaunchConfig {
+                            executable: executable.trim().into(),
+                            args: args
+                                .lines()
+                                .map(str::trim)
+                                .filter(|line| !line.is_empty())
+                                .map(str::to_owned)
+                                .collect(),
+                        },
+                    );
+                }
             });
         }
         Form::Typography => {

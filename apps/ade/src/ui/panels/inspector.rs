@@ -421,7 +421,7 @@ fn task_inspector(s: &State, p: Paint) -> El {
                     .on_press(move |s: &mut State| {
                         s.dialog = Some(Dialog::new(
                             Form::StartTask(start_id.clone()),
-                            &["codex", ""],
+                            &["codex", "", "terminal"],
                         ))
                     })
                     .build(p),

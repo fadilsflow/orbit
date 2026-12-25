@@ -13,6 +13,7 @@ use uuid::Uuid;
 
 use crate::{domain::*, layout::Layout};
 
+mod chat;
 mod migrate;
 mod tasks;
 
@@ -348,8 +349,8 @@ impl Store {
         self.db.execute(
             "INSERT INTO terminal_sessions (id,project_id,title,preset,command,cwd,worktree_path,
              branch,status,linked_task_id,created_at,updated_at,last_used_at,native_session_id,
-             native_session_source,resume_id,is_agent_session,title_mode)
-             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?11,?11,?12,?13,?12,?14,'default')",
+             native_session_source,resume_id,is_agent_session,title_mode,transport)
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?11,?11,?12,?13,?12,?14,'default',?15)",
             params![
                 session.id,
                 session.project_id,
@@ -364,7 +365,8 @@ impl Store {
                 now(),
                 session.native_id,
                 native_source,
-                session.is_agent_session
+                session.is_agent_session,
+                session.transport
             ],
         )?;
         Ok(())
@@ -657,7 +659,7 @@ const SESSION_QUERY: &str = "SELECT id,project_id,title,preset,command,cwd,workt
     linked_task_id,native_session_id,archived,pinned,notes,next_action,error,coalesce(last_used_at,updated_at),
     (SELECT provider FROM native_terminal_providers WHERE session_id=terminal_sessions.id),
     exit_code, EXISTS(SELECT 1 FROM native_unread_sessions WHERE session_id=terminal_sessions.id),
-    is_agent_session,last_cwd,resume_pending
+    is_agent_session,last_cwd,resume_pending,transport
     FROM terminal_sessions";
 
 fn session_row(row: &Row<'_>) -> rusqlite::Result<Session> {
@@ -684,6 +686,7 @@ fn session_row(row: &Row<'_>) -> rusqlite::Result<Session> {
         is_agent_session: row.get(19)?,
         last_cwd: row.get::<_, Option<String>>(20)?.map(PathBuf::from),
         resume_pending: row.get(21)?,
+        transport: row.get(22)?,
     })
 }
 

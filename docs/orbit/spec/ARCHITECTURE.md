@@ -6,6 +6,8 @@
 
 The session sidebar, Tasks, and history share one persisted session record. Project and worktree scopes persist their own terminal layouts. Official CLIs manage their own conversations, and Orbit records the provider IDs needed for exact resume.
 
+Agent Chat reuses that same session record with `transport = 'chat'`. A provider-agnostic ACP client in the workspace worker spawns configured ACP launchers over stdio, performs the initialize/session handshake with explicit load/resume, streams `session/update` events, and folds them into local `chat_threads` transcripts (messages, reasoning, tool cards, plans, permissions, config options, modes). The Rune **Agent Chat** view renders the transcript with provider-agnostic controls and launches terminal sessions or tasks from the same workspace and provider presets. Chat prompts, transcripts, and file access stay local and scoped to the selected checkout.
+
 ## Central Control Plane
 
 `apps/api` serves health and permission checks. `packages/contracts` supplies Effect Schema models, project metrics, and the fail-closed RBAC registry. Workspace authentication, PostgreSQL, and the React management client are planned.

@@ -104,6 +104,7 @@ pub(super) fn toolbar(s: &State, p: Paint, layer: &mut Vec<El>) -> Toolbar {
     } else {
         let (title_icon, title_text) = match s.view {
             View::Terminal => (&icons::TERMINAL, "Terminal"),
+            View::Chat => (&icons::SPEECH_BUBBLE, "Chat"),
             View::Tasks => (&icons::CHECKLIST, "Tasks"),
             View::Control => (&icons::STATUS, "Control Center"),
             View::Settings => (&icons::SETTINGS_GEAR, "Settings"),
@@ -137,6 +138,7 @@ pub(super) fn toolbar(s: &State, p: Paint, layer: &mut Vec<El>) -> Toolbar {
     Toolbar::new()
         .label(match s.view {
             View::Terminal => "Workspace toolbar",
+            View::Chat => "Agent Chat toolbar",
             View::Tasks => "Tasks toolbar",
             View::Control => "Control Center toolbar",
             View::Settings => "Settings toolbar",

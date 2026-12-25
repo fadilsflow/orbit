@@ -614,8 +614,10 @@ fn task_detail(s: &State, task: &Task, p: Paint) -> El {
                         .tone(ButtonTone::Primary)
                         .size(ButtonSize::Regular)
                         .on_press(move |s: &mut State| {
-                            s.dialog =
-                                Some(Dialog::new(Form::StartTask(launch.clone()), &["codex", ""]))
+                            s.dialog = Some(Dialog::new(
+                                Form::StartTask(launch.clone()),
+                                &["codex", "", "terminal"],
+                            ))
                         })
                         .build(p),
                 )

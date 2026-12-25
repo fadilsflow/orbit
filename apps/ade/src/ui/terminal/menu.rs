@@ -43,7 +43,17 @@ pub(in crate::ui) fn sidebar_session_menu(
         .item(PopupItem::new("info", "Session details").symbol("info.circle"));
     if !session.archived {
         if session.status == "running" {
-            menu = menu.item(PopupItem::new("stop", "Stop terminal…").symbol("stop.circle"));
+            menu = menu.item(
+                PopupItem::new(
+                    "stop",
+                    if session.is_chat() {
+                        "Stop chat…"
+                    } else {
+                        "Stop terminal…"
+                    },
+                )
+                .symbol("stop.circle"),
+            );
         } else if session.resume_pending && !session_is_agent(session) {
             menu =
                 menu.item(PopupItem::new("continue", "Continue shell").symbol("arrow.clockwise"));

@@ -10,6 +10,7 @@ Unchecked items are unverified or planned. Run `vp run check`, `vp test run`, an
 - [x] Implement the unified session sidebar with flat Recents, optional project grouping, project and activity filters, lifecycle indicators, and saved view preferences. See [the sidebar reference](docs/orbit/orbit-unified-sidebar.html).
 - [x] Support provider lifecycle events and local prompt-title hooks. Respect manual titles and use recorded provider IDs for exact native resume.
 - [x] Build local Tasks with list and board views, configurable workflow states, Markdown descriptions, checklists, blockers, next actions, notes, and activity. See [the Tasks reference](docs/orbit/RAXZA-Orbit-Tasks-v6.html).
+- [x] Implement a native provider-agnostic **Agent Chat** surface over ACP for Codex, Claude Code, Antigravity, and OpenCode, with streaming Markdown, reasoning/tool cards, plans, permissions, config/mode pickers, slash commands, saved chats, exact resume, and links to shared sessions, tasks, workspaces, and terminals.
 - [x] Share one persisted Agent Session record across Tasks, the session sidebar, and history. Keep task status independent of agent exit and warn when starting concurrent agents in one checkout.
 - [ ] Add session-title and project-name search to the sidebar and review it in a live Rune window at desktop and narrow widths in both themes.
 - [ ] Verify authenticated turns and exact native resume against all four provider CLIs.

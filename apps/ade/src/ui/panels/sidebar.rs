@@ -11,8 +11,9 @@ use rune_kit::shell::{Sidebar, SidebarRow};
 pub(super) use sessions::session_row;
 use sessions::sessions_list;
 
-const SECTIONS: [(View, &str, &rune::Icon); 3] = [
+const SECTIONS: [(View, &str, &rune::Icon); 4] = [
     (View::Terminal, "Terminal", &icons::TERMINAL),
+    (View::Chat, "Chat", &icons::SPEECH_BUBBLE),
     (View::Tasks, "Tasks", &icons::CHECKLIST),
     (View::Control, "Control Center", &icons::STATUS),
 ];
