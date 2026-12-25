@@ -142,36 +142,6 @@ fn upgrades_legacy_layouts_without_losing_session_data() -> Result<()> {
 }
 
 #[test]
-fn shortcut_chords_normalize_shifted_symbols_and_zoom_keys() {
-    use rune::{Key, KeyEvent, Mods};
-
-    let chord = |key: Key, mods: Mods| crate::ui::shortcut_chord(&KeyEvent { key, mods });
-    let cmd = Mods {
-        cmd: true,
-        ..Mods::NONE
-    };
-    let cmd_shift = Mods { shift: true, ..cmd };
-    assert_eq!(
-        chord(Key::Command('}'), cmd_shift),
-        Some("Mod+Shift+]".into())
-    );
-    assert_eq!(
-        chord(Key::Command('{'), cmd_shift),
-        Some("Mod+Shift+[".into())
-    );
-    assert_eq!(chord(Key::Command('+'), cmd_shift), Some("Mod+=".into()));
-    assert_eq!(chord(Key::Command('='), cmd), Some("Mod+=".into()));
-    assert_eq!(chord(Key::Command('-'), cmd), Some("Mod+-".into()));
-    assert_eq!(chord(Key::Command('0'), cmd), Some("Mod+0".into()));
-    assert_eq!(chord(Key::Command('1'), cmd), Some("Mod+1".into()));
-    assert_eq!(chord(Key::Command('9'), cmd), Some("Mod+9".into()));
-    assert_eq!(
-        chord(Key::Command('g'), cmd_shift),
-        Some("Mod+Shift+G".into())
-    );
-}
-
-#[test]
 fn store_rejects_future_schema_and_concurrent_owner() -> Result<()> {
     let root = root()?;
     let mut store = Store::open(root.path())?;

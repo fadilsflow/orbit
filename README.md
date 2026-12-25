@@ -21,12 +21,12 @@ The script builds an ad-hoc signed app for local use. Orbit opens and migrates t
 
 ## Repository layout
 
-| Path                 | Purpose                                                            |
-| -------------------- | ------------------------------------------------------------------ |
-| `apps/ade`           | Rune UI, system PTYs, local SQLite, Git, Tasks, and Agent Sessions |
-| `apps/api`           | Central Control Plane scaffold with health and RBAC endpoints      |
-| `packages/contracts` | Effect Schema models, metrics, and the fail-closed RBAC registry   |
-| `packages/shared`    | Central API runtime utilities                                      |
+| Path                 | Purpose                                                                             |
+| -------------------- | ----------------------------------------------------------------------------------- |
+| `apps/ade`           | Rune UI, Anomaly Rune UI, system PTYs, local SQLite, Git, Tasks, and Agent Sessions |
+| `apps/api`           | Central Control Plane scaffold with health and RBAC endpoints                       |
+| `packages/contracts` | Effect Schema models, metrics, and the fail-closed RBAC registry                    |
+| `packages/shared`    | Central API runtime utilities                                                       |
 
 The management Control Center is planned. Private prompts, source code, and terminal output stay on the developer's machine.
 

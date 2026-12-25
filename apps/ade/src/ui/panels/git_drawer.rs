@@ -1,16 +1,15 @@
 use super::*;
-use design::{badge, divider_h, icons, small_action};
+use anomaly_rune_ui::{Button, ButtonSize, ButtonTone, Callout, StatusPill, Tone};
+use design::{divider_h, icons, small_action};
 use rune::{PopupItem, PopupMenu};
-use rune_kit::{
-    BadgeVariant, Button, ButtonVariant, ControlSize, IconButtonVariant, TextArea, diff::DiffView,
-    shell::SidebarRow,
-};
+use rune_kit::shell::SidebarRow;
+use rune_kit::{ControlSize, IconButtonVariant, TextArea, diff::DiffView};
 
-fn worktrees(status: &git::Status, scope: &Scope, p: &Palette, k: &Kit) -> El {
+fn worktrees(status: &git::Status, scope: &Scope, p: Paint) -> El {
     let mut section = col()
         .w_full()
         .gap(4.0)
-        .child(label("Worktrees", 11.5, 640.0, p.ink).px(4.0).py(4.0));
+        .child(label("Worktrees", 12.5, 640.0, p.text()).px(4.0).py(6.0));
     for tree in status.worktrees.iter().filter(|tree| !tree.primary) {
         let path = tree.path.clone();
         let name = tree
@@ -24,17 +23,17 @@ fn worktrees(status: &git::Status, scope: &Scope, p: &Palette, k: &Kit) -> El {
         };
         let mut entry = row().w_full().center_y().gap(3.0).child(
             SidebarRow::new(name)
-                .height(29.0)
+                .height(p.m.row_h_compact)
                 .selected(scope == &checkout)
                 .on_select(move |s: &mut State, _| s.select(checkout.clone()))
-                .build(k)
+                .build(p.k)
                 .help(path.display().to_string())
                 .grow(1.0)
                 .min_w(0.0),
         );
         if !tree.locked {
             entry = entry.child(small_action(
-                k,
+                p,
                 &icons::TRASH,
                 "Remove worktree",
                 move |s, _| s.dialog = Some(Dialog::new(Form::RemoveWorktree(path.clone()), &[""])),
@@ -42,23 +41,23 @@ fn worktrees(status: &git::Status, scope: &Scope, p: &Palette, k: &Kit) -> El {
         }
         section = section.child(entry);
     }
-    section.child(divider_h(k))
+    section.child(divider_h(p))
 }
 
-fn committed_files_section(status: &git::Status, scope: &Scope, p: &Palette, k: &Kit) -> El {
+fn committed_files_section(status: &git::Status, scope: &Scope, p: Paint) -> El {
     let mut section = col().w_full().gap(4.0).pt(9.0).child(
         row()
             .w_full()
             .center_y()
             .gap(7.0)
             .px(4.0)
-            .py(5.0)
-            .child(label("COMMITTED", 11.5, 560.0, p.quiet))
+            .py(6.0)
+            .child(label("COMMITTED", 12.5, 560.0, p.muted()))
             .child(label(
                 status.committed_files.len().to_string(),
-                11.5,
+                12.5,
                 440.0,
-                p.quiet,
+                p.muted(),
             )),
     );
     for file in &status.committed_files {
@@ -69,16 +68,26 @@ fn committed_files_section(status: &git::Status, scope: &Scope, p: &Palette, k: 
         let scope_for_preview = scope.clone();
         let item = row().w_full().center_y().gap(7.0).child(
             SidebarRow::new(title)
-                .height(34.0)
+                .height(p.m.row_h_compact + 4.0)
                 .icon(rune_kit::file_icon(name))
-                .title_style(rune::TextStyle::new(12.0, 440.0))
+                .title_style(p.row_title())
                 .trailing(
                     row()
                         .center_y()
                         .gap(5.0)
-                        .child(label(format!("+{}", file.additions), 11.0, 440.0, p.green))
-                        .child(label(format!("-{}", file.deletions), 11.0, 440.0, p.red))
-                        .child(label("M", 11.0, 560.0, p.amber)),
+                        .child(label(
+                            format!("+{}", file.additions),
+                            11.5,
+                            440.0,
+                            p.success(),
+                        ))
+                        .child(label(
+                            format!("-{}", file.deletions),
+                            11.5,
+                            440.0,
+                            p.danger(),
+                        ))
+                        .child(label("M", 11.5, 560.0, p.warning())),
                 )
                 .on_select(move |s: &mut State, _| {
                     let (scope, path) = (scope_for_preview.clone(), path_for_preview.clone());
@@ -97,7 +106,7 @@ fn committed_files_section(status: &git::Status, scope: &Scope, p: &Palette, k: 
                         })
                     });
                 })
-                .build(k)
+                .build(p.k)
                 .grow(1.0)
                 .min_w(0.0),
         );
@@ -131,14 +140,14 @@ fn tracking_message(status: &git::Status) -> String {
     }
 }
 
-fn clean_worktree_summary(status: &git::Status, p: &Palette) -> El {
+fn clean_worktree_summary(status: &git::Status, p: Paint) -> El {
     col()
         .w_full()
         .gap(6.0)
-        .px(7.0)
-        .py(15.0)
-        .child(label("No changes", 18.0, 560.0, p.ink))
-        .child(label(tracking_message(status), 15.0, 440.0, p.quiet))
+        .px(p.m.row_py)
+        .py(16.0)
+        .child(label("No changes", 18.0, 560.0, p.text()))
+        .child(label(tracking_message(status), 15.0, 440.0, p.muted()))
 }
 
 #[derive(Clone, Copy)]
@@ -170,7 +179,7 @@ fn run_git_action(s: &mut State, action: GitAction) {
     });
 }
 
-fn git_action_group(counts: GitCounts, busy: bool, scope: Scope, message: String, k: &Kit) -> El {
+fn git_action_group(counts: GitCounts, busy: bool, scope: Scope, message: String, p: Paint) -> El {
     let GitCounts {
         staged,
         unstaged,
@@ -180,13 +189,15 @@ fn git_action_group(counts: GitCounts, busy: bool, scope: Scope, message: String
     let committing = staged > 0;
     let pushing = !committing && ahead > 0;
     let primary = if committing {
+        let commit_scope = scope.clone();
+        let commit_message = message.clone();
         Button::new(if busy { "Working…" } else { "Commit" })
-            .variant(ButtonVariant::Submit)
-            .control_size(ControlSize::Small)
+            .tone(ButtonTone::Primary)
+            .size(ButtonSize::Regular)
             .disabled(message.is_empty() || conflicts > 0 || busy)
-            .on_press(move |s: &mut State, _: &mut Tx| {
-                let scope = scope.clone();
-                let message = message.clone();
+            .on_press(move |s: &mut State| {
+                let scope = commit_scope.clone();
+                let message = commit_message.clone();
                 s.request_git(move |core| {
                     let project = core.store.project(&scope.project)?;
                     git::commit(&project, scope.worktree.as_deref(), &message)?;
@@ -195,16 +206,16 @@ fn git_action_group(counts: GitCounts, busy: bool, scope: Scope, message: String
                     Ok(update)
                 });
             })
-            .build(k)
+            .build(p)
             .key("git-commit")
             .grow(1.0)
     } else if pushing {
         let push_scope = scope.clone();
         Button::new(if busy { "Working…" } else { "Push" })
-            .variant(ButtonVariant::Submit)
-            .control_size(ControlSize::Small)
+            .tone(ButtonTone::Primary)
+            .size(ButtonSize::Regular)
             .disabled(busy)
-            .on_press(move |s: &mut State, _: &mut Tx| {
+            .on_press(move |s: &mut State| {
                 let scope = push_scope.clone();
                 s.request_git(move |core| {
                     let project = core.store.project(&scope.project)?;
@@ -212,21 +223,21 @@ fn git_action_group(counts: GitCounts, busy: bool, scope: Scope, message: String
                     core.git(scope)
                 });
             })
-            .build(k)
+            .build(p)
             .key("git-push")
             .grow(1.0)
     } else {
         Button::new(if busy { "Working…" } else { "Stage All" })
-            .variant(ButtonVariant::Outline)
-            .control_size(ControlSize::Small)
+            .tone(ButtonTone::Neutral)
+            .size(ButtonSize::Regular)
             .disabled(unstaged == 0 || conflicts > 0 || busy)
             .help(if conflicts > 0 {
                 "Resolve conflicted files individually before staging all changes"
             } else {
                 "Stage all changed files"
             })
-            .on_press(|s: &mut State, _: &mut Tx| run_git_action(s, GitAction::StageAll))
-            .build(k)
+            .on_press(|s: &mut State| run_git_action(s, GitAction::StageAll))
+            .build(p)
             .key("git-stage-all")
             .grow(1.0)
     };
@@ -236,10 +247,10 @@ fn git_action_group(counts: GitCounts, busy: bool, scope: Scope, message: String
         } else {
             IconButtonVariant::Outline
         })
-        .side(20.0)
+        .side(24.0)
         .disabled(busy)
         .on_press(|s: &mut State, tx: &mut Tx| show_git_actions(s, tx))
-        .build(k)
+        .build(p.k)
         .key("git-action-menu");
     row()
         .key("git-action-group")
@@ -338,37 +349,35 @@ fn show_branch_picker(s: &mut State, tx: &mut Tx) {
     );
 }
 
-pub(in crate::ui) fn git_drawer(s: &State, p: &Palette, k: &Kit) -> El {
+pub(in crate::ui) fn git_drawer(s: &State, p: Paint) -> El {
     let mut header = row()
         .center_y()
         .gap(6.0)
         .w_full()
-        .child(label("Source Control", 13.0, 640.0, p.ink).grow(1.0));
+        .child(label("Source Control", 14.0, 640.0, p.text()).grow(1.0));
     if let Some(branch) = s.git.as_ref().and_then(|status| status.branch.as_deref()) {
         header = header.child(
-            Button::new(branch)
+            rune_kit::Button::new(branch)
                 .icon(&icons::BRANCH)
-                .trailing(rune::icon(&icons::CHEVRON_DOWN, 11.0).color(p.quiet))
-                .variant(ButtonVariant::Ghost)
-                .control_size(ControlSize::Small)
+                .trailing(rune::icon(&icons::CHEVRON_DOWN, 12.0).color(p.muted()))
+                .variant(rune_kit::ButtonVariant::Ghost)
+                .control_size(ControlSize::Regular)
                 .disabled(s.git_busy)
                 .on_press(|s: &mut State, tx: &mut Tx| show_branch_picker(s, tx))
-                .build(k)
+                .build(p.k)
                 .key("git-branch-select"),
         );
     }
-    header = header.child(small_action(k, &icons::CLOSE, "Close Git panel", |s, _| {
+    header = header.child(small_action(p, &icons::CLOSE, "Close Git panel", |s, _| {
         s.set_git_open(false)
     }));
     let mut content = col()
         .key("git-drawer")
         .w_full()
         .h_full()
-        .fill(p.surface)
-        .border_sides([0.0, 0.0, 0.0, 1.0], p.rule)
-        .gap(8.0)
-        .padding(11.0);
-    content = content.child(header).child(divider_h(k));
+        .gap(p.m.label_gap)
+        .padding(12.0);
+    content = content.child(header).child(divider_h(p));
     if let Some((path, _)) = &s.diff {
         content = content.child(
             row()
@@ -376,13 +385,16 @@ pub(in crate::ui) fn git_drawer(s: &State, p: &Palette, k: &Kit) -> El {
                 .center_y()
                 .gap(6.0)
                 .child(small_action(
-                    k,
+                    p,
                     &icons::ARROW_LEFT,
                     "Back to changed files",
                     |s, _| s.diff = None,
                 ))
                 .child(
-                    badge(k, path.as_str(), BadgeVariant::Subtle)
+                    StatusPill::new(path.as_str())
+                        .tone(Tone::Muted)
+                        .compact(true)
+                        .build(p)
                         .help(path)
                         .shrink(),
                 ),
@@ -390,17 +402,20 @@ pub(in crate::ui) fn git_drawer(s: &State, p: &Palette, k: &Kit) -> El {
         if let Some((_, diff)) = &s.diff
             && s.diff_model.files().is_empty()
         {
-            return content.child(scroll("diff-text", label(diff, 11.0, 400.0, p.ink).wrap()));
+            return content.child(scroll(
+                "diff-text",
+                label(diff, 12.0, 400.0, p.text()).wrap(),
+            ));
         }
         return content.child(
             DiffView::new(|s: &State| &s.diff_model, |s: &mut State| &mut s.diff_model)
-                .build(s, k)
+                .build(s, p.k)
                 .grow(1.0)
                 .min_w(0.0)
                 .min_h(0.0),
         );
     }
-    let mut files = col().w_full().gap(4.0);
+    let mut files = col().w_full().gap(6.0);
     if let (Some(status), Some(scope)) = (&s.git, &s.scope) {
         let staged_count = status
             .files
@@ -419,9 +434,14 @@ pub(in crate::ui) fn git_drawer(s: &State, p: &Palette, k: &Kit) -> El {
             .count();
         if !status.repository {
             files = files.child(
-                label("This folder is not a Git repository.", 12.0, 440.0, p.quiet)
-                    .px(6.0)
-                    .py(8.0),
+                label(
+                    "This folder is not a Git repository.",
+                    13.0,
+                    440.0,
+                    p.muted(),
+                )
+                .px(8.0)
+                .py(10.0),
             );
         } else {
             if status.files.is_empty() {
@@ -429,31 +449,15 @@ pub(in crate::ui) fn git_drawer(s: &State, p: &Palette, k: &Kit) -> El {
             }
             if !status.files.is_empty() && conflict_count > 0 {
                 files = files.child(
-                    col()
-                        .w_full()
-                        .gap(3.0)
-                        .padding(8.0)
-                        .radius(6.0)
-                        .fill(p.red.alpha(0.10))
-                        .border(1.0, p.red.alpha(0.35))
-                        .child(label(
-                            format!(
-                                "{conflict_count} conflicted file{}",
-                                if conflict_count == 1 { "" } else { "s" }
-                            ),
-                            11.5,
-                            650.0,
-                            p.red,
-                        ))
-                        .child(
-                            label(
-                                "Resolve each file, then stage it to mark the conflict resolved.",
-                                10.5,
-                                440.0,
-                                p.quiet,
-                            )
-                            .wrap(),
+                    Callout::danger(
+                        "git-conflicts",
+                        format!(
+                            "{conflict_count} conflicted file{}",
+                            if conflict_count == 1 { "" } else { "s" }
                         ),
+                    )
+                    .description("Resolve each file, then stage it to mark the conflict resolved.")
+                    .build(p),
                 );
             }
             if !status.files.is_empty() || status.ahead > 0 {
@@ -473,7 +477,7 @@ pub(in crate::ui) fn git_drawer(s: &State, p: &Palette, k: &Kit) -> El {
                                 .disabled(staged_count == 0 || conflict_count > 0 || s.git_busy)
                                 .return_inserts_newline(true)
                                 .on_edit(|s: &mut State| &mut s.git_commit_message)
-                                .build(k)
+                                .build(p.k)
                                 .key("git-commit-message"),
                         )
                         .child(git_action_group(
@@ -486,13 +490,13 @@ pub(in crate::ui) fn git_drawer(s: &State, p: &Palette, k: &Kit) -> El {
                             s.git_busy,
                             scope_commit,
                             message,
-                            k,
+                            p,
                         )),
                 );
             }
         }
         if status.worktrees.iter().any(|tree| !tree.primary) {
-            files = files.child(worktrees(status, scope, p, k));
+            files = files.child(worktrees(status, scope, p));
         }
         for (heading, staged) in [("Staged", true), ("Changes", false)] {
             let changed: Vec<_> = status
@@ -514,9 +518,9 @@ pub(in crate::ui) fn git_drawer(s: &State, p: &Palette, k: &Kit) -> El {
                     .center_y()
                     .gap(6.0)
                     .px(4.0)
-                    .py(4.0)
-                    .child(label(heading.to_uppercase(), 11.5, 560.0, p.quiet))
-                    .child(label(changed.len().to_string(), 11.5, 440.0, p.quiet)),
+                    .py(6.0)
+                    .child(label(heading.to_uppercase(), 12.5, 560.0, p.muted()))
+                    .child(label(changed.len().to_string(), 12.5, 440.0, p.muted())),
             );
             for file in changed {
                 let scope_view = scope.clone();
@@ -546,7 +550,7 @@ pub(in crate::ui) fn git_drawer(s: &State, p: &Palette, k: &Kit) -> El {
                     .w_full()
                     .center_y()
                     .gap(3.0)
-                    .hover_fill(p.hover)
+                    .hover_fill(p.k.c.hover)
                     .on_hover_change(move |s: &mut State, hovered, _| {
                         if hovered {
                             s.hovered_git_file = Some(hover_key_for_event.clone());
@@ -558,21 +562,21 @@ pub(in crate::ui) fn git_drawer(s: &State, p: &Palette, k: &Kit) -> El {
                     })
                     .child(
                         SidebarRow::new(title)
-                            .height(29.0)
+                            .height(p.m.row_h_compact)
                             .icon(rune_kit::file_icon(&name))
-                            .title_style(rune::TextStyle::new(12.0, 440.0))
+                            .title_style(p.row_title())
                             .trailing({
                                 let mut trailing = row()
                                     .center_y()
                                     .gap(5.0)
-                                    .child(label(format!("+{additions}"), 11.0, 440.0, p.green))
-                                    .child(label(format!("-{deletions}"), 11.0, 440.0, p.red));
+                                    .child(label(format!("+{additions}"), 11.5, 440.0, p.success()))
+                                    .child(label(format!("-{deletions}"), 11.5, 440.0, p.danger()));
                                 if !is_hovered {
                                     trailing = trailing.child(label(
                                         mark.to_string(),
-                                        11.0,
+                                        11.5,
                                         560.0,
-                                        p.amber,
+                                        p.warning(),
                                     ));
                                 }
                                 trailing
@@ -599,7 +603,7 @@ pub(in crate::ui) fn git_drawer(s: &State, p: &Palette, k: &Kit) -> El {
                                     })
                                 });
                             })
-                            .build(k)
+                            .build(p.k)
                             .help(&file.path)
                             .grow(1.0)
                             .min_w(0.0),
@@ -608,7 +612,7 @@ pub(in crate::ui) fn git_drawer(s: &State, p: &Palette, k: &Kit) -> El {
                     if !staged && !conflicted {
                         let discard_path = file.path.clone();
                         file_row = file_row.child(small_action(
-                            k,
+                            p,
                             &icons::OUTLINE_UNDO,
                             "Discard file changes",
                             move |s, _| {
@@ -621,7 +625,7 @@ pub(in crate::ui) fn git_drawer(s: &State, p: &Palette, k: &Kit) -> El {
                     }
                     file_row = file_row.child(
                         small_action(
-                            k,
+                            p,
                             if staged { &icons::MINUS } else { &icons::PLUS },
                             if conflicted {
                                 "Mark conflict resolved"
@@ -656,13 +660,13 @@ pub(in crate::ui) fn git_drawer(s: &State, p: &Palette, k: &Kit) -> El {
             }
         }
         if !status.committed_files.is_empty() {
-            files = files.child(committed_files_section(status, scope, p, k));
+            files = files.child(committed_files_section(status, scope, p));
         }
     } else {
         files = files.child(
-            label("Select a project to see changes.", 12.0, 440.0, p.quiet)
-                .px(4.0)
-                .py(12.0),
+            label("Select a project to see changes.", 13.0, 440.0, p.muted())
+                .px(6.0)
+                .py(14.0),
         );
     }
     content.child(scroll("git-files", files))

@@ -6,7 +6,7 @@ use crate::{
 use design::provider_glyph;
 use rune_kit::shell::RowStatus;
 
-pub(super) fn sessions_list(s: &State, p: &Palette, k: &Kit) -> El {
+pub(super) fn sessions_list(s: &State, p: Paint, layer: &mut Vec<El>) -> El {
     let prefs = &s.data.preferences;
     let grouped = prefs.sidebar_group_by_project && !s.show_archived_sessions;
     let title = if s.show_archived_sessions {
@@ -18,8 +18,8 @@ pub(super) fn sessions_list(s: &State, p: &Palette, k: &Kit) -> El {
     };
     let collapsed = prefs.sidebar_sessions_collapsed;
     let mut header = SidebarRow::new(title)
-        .height(28.0)
-        .title_style(rune::TextStyle::new(12.5, 440.0))
+        .height(p.m.row_h_compact)
+        .title_style(p.row_title())
         .on_select(|s: &mut State, _| {
             let collapsed = !s.data.preferences.sidebar_sessions_collapsed;
             s.data.preferences.sidebar_sessions_collapsed = collapsed;
@@ -27,17 +27,17 @@ pub(super) fn sessions_list(s: &State, p: &Palette, k: &Kit) -> El {
         });
     if !s.show_archived_sessions {
         header = header.trailing(
-            icon_control(&icons::SLIDERS, "Session filters")
+            design::icon_control(&icons::SLIDERS, "Session filters")
                 .variant(rune_kit::IconButtonVariant::Ghost)
                 .side(24.0)
                 .on_press(session_filters)
-                .build(k)
+                .build(p.k)
                 .key("session-filters")
                 .group_opacity(0.0, 1.0),
         );
     }
     let header = header
-        .build(k)
+        .build(p.k)
         .key("session-list-trigger")
         .role("button")
         .expanded(!collapsed);
@@ -91,15 +91,15 @@ pub(super) fn sessions_list(s: &State, p: &Palette, k: &Kit) -> El {
             }
             let project_rows = group
                 .into_iter()
-                .map(|session| session_row(s, session, true, p, k))
+                .map(|session| session_row(s, session, true, p))
                 .collect();
-            rows.push(project_group(s, project, project_rows, p, k));
+            rows.push(project_group(s, project, project_rows, p, layer));
         }
     } else {
         rows.extend(
             sessions
                 .iter()
-                .map(|session| session_row(s, session, false, p, k)),
+                .map(|session| session_row(s, session, false, p)),
         );
     }
     if sessions.is_empty()
@@ -116,12 +116,12 @@ pub(super) fn sessions_list(s: &State, p: &Palette, k: &Kit) -> El {
                 } else {
                     "No active sessions"
                 },
-                12.0,
+                13.0,
                 440.0,
-                p.quiet,
+                p.muted(),
             )
-            .px(8.0)
-            .py(7.0)
+            .px(p.m.sidebar_px)
+            .py(8.0)
             .wrap(),
         );
     }
@@ -131,7 +131,7 @@ pub(super) fn sessions_list(s: &State, p: &Palette, k: &Kit) -> El {
         .label(title)
         .w_full()
         .gap(2.0)
-        .motion(k.motion.disclosure)
+        .motion(p.k.motion.disclosure)
         .child(header);
     if !collapsed {
         section = section.children(rows);
@@ -179,8 +179,7 @@ pub(in crate::ui::panels) fn session_row(
     s: &State,
     session: &Session,
     grouped: bool,
-    p: &Palette,
-    k: &Kit,
+    p: Paint,
 ) -> El {
     let open = session.id.clone();
     let context = session.id.clone();
@@ -198,9 +197,9 @@ pub(in crate::ui::panels) fn session_row(
         &icons::PROVIDERS
     };
     let provider_ink = if active || session.unread {
-        p.ink_bright
+        p.k.c.text_strong
     } else {
-        p.quiet
+        p.muted()
     };
     let provider_mark = design::mark(provider_icon, provider_ink);
     if !grouped {
@@ -229,27 +228,42 @@ pub(in crate::ui::panels) fn session_row(
         let mut recent = row()
             .key(format!("session-{}", session.id))
             .w_full()
-            .h(30.0)
-            .px(8.0)
-            .gap(8.0)
+            .h(p.m.row_h_compact)
+            .px(p.m.sidebar_px)
+            .gap(10.0)
             .center_y()
-            .radius(k.radius.md)
-            .hover_fill(if active { p.selected } else { p.hover })
-            .fill(if active { p.selected } else { p.surface })
+            .radius(p.m.radii.md)
+            .hover_fill(if active { p.k.c.layer_03 } else { p.k.c.hover })
+            .fill(if active {
+                p.k.c.layer_03
+            } else {
+                Color::TRANSPARENT
+            })
             .focusable(true)
             .focus_selected(active)
             .role("button")
             .label(format!("{}, {provider}", session.title))
             .child(leading)
-            .child(label(&session.title, 12.5, 440.0, p.ink).grow(1.0).shrink());
+            .child(
+                text(&session.title)
+                    .font(p.row_title())
+                    .color(p.text())
+                    .grow(1.0)
+                    .shrink()
+                    .truncate(),
+            );
         if session.pinned {
-            recent = recent.child(design::mark(&design::PIN, p.accent));
+            recent = recent.child(
+                design::mark(&design::PIN, p.accent())
+                    .key(format!("session-pin-{}", session.id))
+                    .help("Pinned"),
+            );
         }
         if session.unread {
-            recent = recent.child(el().size(6.0, 6.0).radius(3.0).fill(p.accent));
+            recent = recent.child(el().size(6.0, 6.0).radius(3.0).fill(p.accent()));
         }
         if matches!(state, Some(AgentState::Ready)) {
-            recent = recent.child(el().size(6.0, 6.0).radius(3.0).border(1.0, p.quiet));
+            recent = recent.child(el().size(6.0, 6.0).radius(3.0).border(1.0, p.muted()));
         }
         return recent
             .on_press(move |s: &mut State| {
@@ -297,7 +311,7 @@ pub(in crate::ui::panels) fn session_row(
                         .key(format!("session-agent-icon-{}", session.id))
                         .size(11.0, 11.0)
                         .absolute(12.0, 0.0)
-                        .fill(p.surface)
+                        .fill(p.k.c.bg_base)
                         .center()
                         .child(rune::icon(provider_icon, 10.0).color(provider_ink)),
                 )
@@ -315,9 +329,9 @@ pub(in crate::ui::panels) fn session_row(
                 .child(avatar),
         )
         .depth(if grouped { 2 } else { 0 })
-        .height(30.0)
+        .height(p.m.row_h_compact)
         .selected(active)
-        .title_style(rune::TextStyle::new(12.5, 440.0));
+        .title_style(p.row_title());
     if !session.archived {
         item = item.on_select(move |s: &mut State, _| {
             let id = open.clone();
@@ -345,30 +359,36 @@ pub(in crate::ui::panels) fn session_row(
         });
     }
     if session.unread {
-        item = item.trailing(el().size(6.0, 6.0).radius(3.0).fill(p.accent).a11y_hidden());
+        item = item.trailing(
+            el().size(6.0, 6.0)
+                .radius(3.0)
+                .fill(p.accent())
+                .a11y_hidden(),
+        );
     }
     if session.pinned {
         item = item.trailing(
-            design::mark(&design::PIN, p.accent)
+            design::mark(&design::PIN, p.accent())
                 .key(format!("session-pin-{}", session.id))
                 .help("Pinned"),
         );
     }
     let status = match state {
-        _ if session.archived => Some(RowStatus::Other(design::mark(&icons::ARCHIVE, p.faint))),
+        _ if session.archived => Some(RowStatus::Other(design::mark(&icons::ARCHIVE, p.faint()))),
         Some(AgentState::Working) => Some(RowStatus::Busy),
         Some(AgentState::Attention) => Some(RowStatus::Attention),
         Some(AgentState::Paused) => Some(RowStatus::Other(design::mark(
             &icons::OUTLINE_ROTATE_CLOCKWISE,
-            p.amber,
+            p.warning(),
         ))),
-        Some(AgentState::Done) => Some(RowStatus::Other(design::mark(&icons::CHECK, p.green))),
-        Some(AgentState::Stopped) => Some(RowStatus::Other(design::mark(&icons::STOP, p.quiet))),
-        Some(AgentState::Failed) => {
-            Some(RowStatus::Other(design::mark(&icons::CIRCLE_XMARK, p.red)))
-        }
+        Some(AgentState::Done) => Some(RowStatus::Other(design::mark(&icons::CHECK, p.success()))),
+        Some(AgentState::Stopped) => Some(RowStatus::Other(design::mark(&icons::STOP, p.muted()))),
+        Some(AgentState::Failed) => Some(RowStatus::Other(design::mark(
+            &icons::CIRCLE_XMARK,
+            p.danger(),
+        ))),
         Some(AgentState::Ready) => Some(RowStatus::Other(
-            el().size(6.0, 6.0).radius(3.0).border(1.0, p.quiet),
+            el().size(6.0, 6.0).radius(3.0).border(1.0, p.muted()),
         )),
         None => None,
     };
@@ -394,7 +414,7 @@ pub(in crate::ui::panels) fn session_row(
         "Agent"
     };
     let project = project.map_or("", |item| item.name.as_str());
-    item.build(k)
+    item.build(p.k)
         .key(format!("session-{}", session.id))
         .min_w(0.0)
         .label(format!(

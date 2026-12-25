@@ -1,6 +1,6 @@
 # Native ADE design system
 
-Use Rune and Rune Kit components with Orbit's Dark Modern and light theme tokens. Keep controls compact and preserve visible keyboard focus, accessible names, and reduced-motion preferences.
+Use Rune, Rune Kit, and Anomaly's shared `anomaly-rune-ui` layer with the shared theme, density profiles, and motion grammar. Keep controls compact and preserve visible keyboard focus, accessible names, and reduced-motion preferences. Settings uses `SettingsShell` with `SettingsRow`/`SettingsSection`/`Segmented`; shortcuts use `ShortcutRecorder`; permissions use `PermissionChecklist`; overlays use `ModalSheet`, `Picker`, `CommandPalette`, and `ActionMenu`; empty/status surfaces use `EmptyState`, `Callout`, and `StatusPill`. The workspace shell uses Rune Kit `SplitView`, `Toolbar`, `Sidebar`, and `SidebarRow`.
 
 - Render terminal output through Rune's terminal grid. The workspace has recursive splits, draggable dividers, and pane actions for rename, split, maximize, and close.
 - Use the Git drawer for scoped status, staging, read-only diffs, and worktree selection and removal.

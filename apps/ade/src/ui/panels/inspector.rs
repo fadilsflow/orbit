@@ -1,12 +1,13 @@
 use std::path::Path;
 
 use super::*;
+use anomaly_rune_ui::{Button, ButtonSize, ButtonTone, Callout, StatusPill, Tone};
 use design::{
-    badge, divider_h, icon_button, icon_control, icons, outline_button, search_field, small_action,
+    divider_h, icon_button, icon_control, icons, outline_button, search_field, small_action,
 };
-use rune_kit::{BadgeVariant, Button, ButtonVariant, ControlSize, shell::SidebarRow};
+use rune_kit::shell::SidebarRow;
 
-pub(in crate::ui) fn activity_rail(s: &State, p: &Palette, k: &Kit) -> El {
+pub(in crate::ui) fn activity_rail(s: &State, p: Paint) -> El {
     let selected = s.git_is_open().then_some(s.inspector_panel);
     let mut rail = col()
         .key("inspector-rail")
@@ -16,8 +17,8 @@ pub(in crate::ui) fn activity_rail(s: &State, p: &Palette, k: &Kit) -> El {
         .pt(7.0)
         .pl(6.0)
         .pr(3.0)
-        .fill(p.surface)
-        .border_sides([0.0, 0.0, 0.0, 1.0], p.rule);
+        .fill(p.k.c.bg_deep)
+        .border_sides([0.0, 0.0, 0.0, 1.0], p.k.c.border_muted);
     for (panel, glyph, title) in [
         (InspectorPanel::Explorer, &icons::FOLDER, "Explorer"),
         (InspectorPanel::Git, &icons::BRANCH, "Git changes"),
@@ -34,22 +35,22 @@ pub(in crate::ui) fn activity_rail(s: &State, p: &Palette, k: &Kit) -> El {
                 }
                 s.set_git_open(!is_current || !s.git_is_open());
             })
-            .build(k)
+            .build(p.k)
             .key(format!("inspector-{panel:?}"));
         rail = rail.child(button);
     }
     rail
 }
 
-pub(in crate::ui) fn inspector(s: &State, p: &Palette, k: &Kit) -> El {
+pub(in crate::ui) fn inspector(s: &State, p: Paint) -> El {
     match s.inspector_panel {
-        InspectorPanel::Explorer => explorer(s, p, k),
-        InspectorPanel::Git => git_drawer(s, p, k),
-        InspectorPanel::Tasks => task_inspector(s, p, k),
+        InspectorPanel::Explorer => explorer(s, p),
+        InspectorPanel::Git => git_drawer(s, p),
+        InspectorPanel::Tasks => task_inspector(s, p),
     }
 }
 
-fn explorer(s: &State, p: &Palette, k: &Kit) -> El {
+fn explorer(s: &State, p: Paint) -> El {
     let Some(scope) = &s.scope else {
         return inspector_empty("Select a project to browse files.", p);
     };
@@ -67,7 +68,7 @@ fn explorer(s: &State, p: &Palette, k: &Kit) -> El {
         Err(error) => return inspector_empty(&format!("Cannot open project folder: {error}"), p),
     };
     let query = s.explorer_search.text.trim().to_lowercase();
-    let body = match explorer_tree(&root, &root, 0, &query, s, p, k) {
+    let body = match explorer_tree(&root, &root, 0, &query, s, p) {
         Ok(body) => body,
         Err(error) => return inspector_empty(&format!("Cannot read project files: {error}"), p),
     };
@@ -81,16 +82,14 @@ fn explorer(s: &State, p: &Palette, k: &Kit) -> El {
         .h_full()
         .gap(7.0)
         .padding(10.0)
-        .fill(p.surface)
-        .border_sides([0.0, 0.0, 0.0, 1.0], p.rule)
-        .child(inspector_header("Explorer", root_name, k, p))
+        .child(inspector_header("Explorer", root_name, p))
         .child(
-            search_field(k, "Filter files…", &s.explorer_search, |s| {
+            search_field(p, "Filter files…", &s.explorer_search, |s| {
                 &mut s.explorer_search
             })
             .key("explorer-search"),
         )
-        .child(divider_h(k))
+        .child(divider_h(p))
         .child(scroll("explorer-files", body).grow(1.0).min_h(0.0))
 }
 
@@ -100,8 +99,7 @@ fn explorer_tree(
     depth: usize,
     query: &str,
     state: &State,
-    palette: &Palette,
-    kit: &Kit,
+    p: Paint,
 ) -> anyhow::Result<El> {
     let mut entries = std::fs::read_dir(directory)?.collect::<std::io::Result<Vec<_>>>()?;
     entries.sort_by_key(|entry| {
@@ -134,19 +132,19 @@ fn explorer_tree(
                 })
         });
         let color = match git_mark {
-            Some('A' | '?') => palette.green,
-            Some('D' | 'U') => palette.red,
-            Some('M') => palette.amber,
-            _ if is_directory => palette.accent,
-            _ => palette.quiet,
+            Some('A' | '?') => p.success(),
+            Some('D' | 'U') => p.danger(),
+            Some('M') => p.warning(),
+            _ if is_directory => p.accent(),
+            _ => p.muted(),
         };
         let row_path = path.clone();
         let mut entry_row = SidebarRow::new(&name)
-            .height(28.0)
+            .height(p.m.row_h_compact)
             .depth(depth.min(u8::MAX as usize) as u8)
             .trailing(
                 git_mark
-                    .map(|mark| label(mark.to_string(), 10.5, 680.0, color).w(16.0).center())
+                    .map(|mark| label(mark.to_string(), 11.0, 680.0, color).w(18.0).center())
                     .unwrap_or_else(el),
             )
             .selected(state.active_file_tab.as_deref() == Some(&format!("file:{}", path.display())))
@@ -166,13 +164,13 @@ fn explorer_tree(
                 } else {
                     &icons::CHEVRON_RIGHT
                 },
-                palette.faint,
+                p.faint(),
             ));
         } else {
             entry_row = entry_row.icon(rune_kit::file_icon(&name));
         }
         let entry_row = entry_row
-            .build(kit)
+            .build(p.k)
             .expanded(expanded)
             .key(format!("explorer-entry-{}", path.display()))
             .help(if is_directory {
@@ -182,21 +180,13 @@ fn explorer_tree(
             });
         tree = tree.child(entry_row);
         if is_directory && expanded {
-            tree = tree.child(explorer_tree(
-                root,
-                &path,
-                depth + 1,
-                query,
-                state,
-                palette,
-                kit,
-            )?);
+            tree = tree.child(explorer_tree(root, &path, depth + 1, query, state, p)?);
         }
     }
     Ok(tree)
 }
 
-fn task_inspector(s: &State, p: &Palette, k: &Kit) -> El {
+fn task_inspector(s: &State, p: Paint) -> El {
     let Some(scope) = &s.scope else {
         return col()
             .key("task-inspector")
@@ -204,16 +194,14 @@ fn task_inspector(s: &State, p: &Palette, k: &Kit) -> El {
             .h_full()
             .gap(10.0)
             .padding(10.0)
-            .fill(p.surface)
-            .border_sides([0.0, 0.0, 0.0, 1.0], p.rule)
-            .child(inspector_header("Tasks", "Quick access", k, p))
-            .child(divider_h(k))
+            .child(inspector_header("Tasks", "Quick access", p))
+            .child(divider_h(p))
             .child(
                 label(
                     "Select a project to manage its tasks here.",
                     12.0,
                     440.0,
-                    p.quiet,
+                    p.muted(),
                 )
                 .wrap()
                 .py(12.0),
@@ -241,38 +229,35 @@ fn task_inspector(s: &State, p: &Palette, k: &Kit) -> El {
         .key("task-inspector")
         .w_full()
         .h_full()
-        .gap(8.0)
-        .padding(10.0)
-        .fill(p.surface)
-        .border_sides([0.0, 0.0, 0.0, 1.0], p.rule)
+        .gap(p.m.label_gap)
+        .padding(p.m.row_py)
         .child(inspector_header(
             "Tasks",
             project.map_or("Project work", |project| &project.name),
-            k,
             p,
         ))
         .child(
             row()
                 .center_y()
                 .gap(6.0)
-                .child(label(format!("{} tasks", tasks.len()), 11.0, 500.0, p.quiet).grow(1.0))
+                .child(label(format!("{} tasks", tasks.len()), 12.0, 500.0, p.muted()).grow(1.0))
                 .child(
                     Button::new("New")
                         .icon(&icons::PLUS)
-                        .variant(ButtonVariant::Submit)
-                        .control_size(ControlSize::Small)
+                        .tone(ButtonTone::Primary)
+                        .size(ButtonSize::Regular)
                         .on_press(move |s: &mut State| tasks::new_task(s, &project_id))
-                        .build(k)
+                        .build(p)
                         .key("inspector-new-task"),
                 ),
         )
         .child(
-            search_field(k, "Find a task…", &s.task_search, |s| &mut s.task_search)
+            search_field(p, "Find a task…", &s.task_search, |s| &mut s.task_search)
                 .key("inspector-task-search"),
         )
-        .child(divider_h(k));
+        .child(divider_h(p));
 
-    let mut list = col().w_full().gap(3.0);
+    let mut list = col().w_full().gap(4.0);
     for task in tasks.iter().take(50) {
         let id = task.id.clone();
         let selected = s.current_task.as_deref() == Some(task.id.as_str());
@@ -280,33 +265,44 @@ fn task_inspector(s: &State, p: &Palette, k: &Kit) -> El {
             col()
                 .key(format!("inspector-task-{}", task.id))
                 .w_full()
-                .gap(5.0)
-                .padding(8.0)
-                .radius(7.0)
-                .fill(if selected { p.selected } else { p.elevated })
+                .gap(6.0)
+                .padding(p.m.row_py)
+                .radius(p.m.radii.md)
+                .fill(if selected {
+                    p.k.c.layer_03
+                } else {
+                    p.k.c.layer_01
+                })
                 .border(
                     1.0,
                     if selected {
-                        p.accent.alpha(0.5)
+                        p.accent().alpha(0.5)
                     } else {
-                        p.rule_subtle
+                        p.k.c.border_weak
                     },
                 )
                 .on_press(move |s: &mut State, _: &mut Tx| tasks::select_task(s, id.clone()))
-                .child(label(&task.title, 12.0, 560.0, p.ink).wrap().max_h(38.0))
+                .child(label(&task.title, 13.0, 560.0, p.text()).wrap().max_h(42.0))
                 .child(
                     row()
                         .center_y()
-                        .gap(5.0)
+                        .gap(6.0)
                         .child(
-                            label(&task.id, 10.0, 500.0, p.faint)
-                                .font(rune::TextStyle::new(10.0, 500.0).mono())
+                            label(&task.id, 11.0, 500.0, p.faint())
+                                .font(rune::TextStyle::new(11.0, 500.0).mono())
                                 .grow(1.0),
                         )
                         .child(if task.blocked {
-                            badge(k, "Blocked", BadgeVariant::Danger)
+                            StatusPill::new("Blocked")
+                                .tone(Tone::Danger)
+                                .dot(true)
+                                .compact(true)
+                                .build(p)
                         } else {
-                            badge(k, &task.status, BadgeVariant::Subtle)
+                            StatusPill::new(&task.status)
+                                .tone(Tone::Muted)
+                                .compact(true)
+                                .build(p)
                         }),
                 ),
         );
@@ -315,19 +311,27 @@ fn task_inspector(s: &State, p: &Palette, k: &Kit) -> El {
         list = list.child(
             col()
                 .w_full()
-                .padding(14.0)
-                .gap(5.0)
+                .padding(16.0)
+                .gap(6.0)
                 .child(label(
                     if s.task_search.text.trim().is_empty() {
                         "Nothing queued yet"
                     } else {
                         "No matching tasks"
                     },
-                    12.0,
+                    13.0,
                     560.0,
-                    p.ink,
+                    p.text(),
                 ))
-                .child(label("Create a task or adjust your search.", 11.0, 440.0, p.quiet).wrap()),
+                .child(
+                    label(
+                        "Create a task or adjust your search.",
+                        12.0,
+                        440.0,
+                        p.muted(),
+                    )
+                    .wrap(),
+                ),
         );
     }
     panel = panel.child(scroll("inspector-task-list", list).grow(1.0).min_h(0.0));
@@ -344,11 +348,11 @@ fn task_inspector(s: &State, p: &Palette, k: &Kit) -> El {
             .w_full()
             .center_y()
             .gap(5.0)
-            .child(outline_button(k, "Edit", move |s, _| {
+            .child(outline_button(p, "Edit", move |s, _| {
                 dialogs::edit_task(s, edit.clone(), None)
             }))
             .child(icon_button(
-                k,
+                p,
                 &icons::SETTINGS_GEAR,
                 "Task actions",
                 move |s, tx| {
@@ -398,7 +402,7 @@ fn task_inspector(s: &State, p: &Palette, k: &Kit) -> El {
         if let Some(session) = session {
             let session_id = session.id.clone();
             let running = session.status == "running";
-            actions = actions.child(outline_button(k, "Continue", move |s, _| {
+            actions = actions.child(outline_button(p, "Continue", move |s, _| {
                 if running {
                     s.show_session(session_id.clone());
                 } else {
@@ -412,41 +416,44 @@ fn task_inspector(s: &State, p: &Palette, k: &Kit) -> El {
             actions = actions.child(
                 Button::new("Start")
                     .icon(&icons::TERMINAL)
-                    .variant(ButtonVariant::Submit)
-                    .control_size(ControlSize::Small)
+                    .tone(ButtonTone::Primary)
+                    .size(ButtonSize::Regular)
                     .on_press(move |s: &mut State| {
                         s.dialog = Some(Dialog::new(
                             Form::StartTask(start_id.clone()),
                             &["codex", ""],
                         ))
                     })
-                    .build(k),
+                    .build(p),
             );
         }
         panel = panel
-            .child(divider_h(k))
-            .child(label(&task.title, 13.0, 620.0, p.ink).wrap())
+            .child(divider_h(p))
+            .child(label(&task.title, 13.0, 620.0, p.text()).wrap())
             .child(actions);
         if task.blocked {
-            panel = panel.child(badge(
-                k,
-                if task.block_reason.is_empty() {
-                    "Blocked"
-                } else {
-                    &task.block_reason
-                },
-                BadgeVariant::Danger,
-            ));
+            panel = panel.child(
+                Callout::danger(
+                    "task-inspector-blocked",
+                    if task.block_reason.is_empty() {
+                        "Blocked"
+                    } else {
+                        &task.block_reason
+                    },
+                )
+                .description("This task has an open blocker.")
+                .build(p),
+            );
         }
         if !task.next_action.is_empty() {
             panel = panel
-                .child(label("Next", 10.5, 650.0, p.quiet))
-                .child(label(&task.next_action, 11.5, 440.0, p.ink).wrap());
+                .child(label("Next", 11.0, 650.0, p.muted()))
+                .child(label(&task.next_action, 12.0, 440.0, p.text()).wrap());
         }
     }
-    panel.child(divider_h(k)).child(
+    panel.child(divider_h(p)).child(
         small_action(
-            k,
+            p,
             &icons::ARROW_RIGHT,
             "Open full task workspace",
             |s, _| s.set_view(View::Tasks),
@@ -455,29 +462,28 @@ fn task_inspector(s: &State, p: &Palette, k: &Kit) -> El {
     )
 }
 
-fn inspector_header(title: &str, subtitle: &str, k: &Kit, p: &Palette) -> El {
+fn inspector_header(title: &str, subtitle: &str, p: Paint) -> El {
     row()
         .w_full()
         .center_y()
         .gap(6.0)
-        .child(label(title, 13.0, 640.0, p.ink_bright).grow(1.0))
+        .child(label(title, 14.0, 640.0, p.k.c.text_strong).grow(1.0))
         .child(
-            label(subtitle, 10.5, 450.0, p.faint)
+            label(subtitle, 11.0, 450.0, p.faint())
                 .truncate()
                 .max_w(140.0),
         )
-        .child(small_action(k, &icons::CLOSE, "Close inspector", |s, _| {
+        .child(small_action(p, &icons::CLOSE, "Close inspector", |s, _| {
             s.set_git_open(false)
         }))
 }
 
-fn inspector_empty(message: &str, p: &Palette) -> El {
+fn inspector_empty(message: &str, p: Paint) -> El {
     col()
         .w_full()
         .h_full()
-        .padding(14.0)
-        .gap(8.0)
-        .fill(p.surface)
-        .child(label("Explorer", 13.0, 640.0, p.ink_bright))
-        .child(label(message, 12.0, 440.0, p.quiet).wrap())
+        .padding(16.0)
+        .gap(p.m.label_gap)
+        .child(label("Explorer", 14.0, 640.0, p.k.c.text_strong))
+        .child(label(message, 13.0, 440.0, p.muted()).wrap())
 }

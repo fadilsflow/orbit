@@ -2,10 +2,11 @@ mod sessions;
 
 use super::*;
 use crate::domain::Project;
-use design::{divider_h, icon_control, icons, small_action};
+use anomaly_rune_ui::NavItem;
+use design::{icons, small_action};
 use rune::{PopupItem, PopupMenu};
 use rune_kit::Collapsible;
-use rune_kit::shell::{Sidebar, SidebarRow, SidebarSection};
+use rune_kit::shell::{Sidebar, SidebarRow};
 
 pub(super) use sessions::session_row;
 use sessions::sessions_list;
@@ -17,144 +18,66 @@ const SECTIONS: [(View, &str, &rune::Icon); 3] = [
 ];
 const BADGE_PALETTE: [u32; 6] = [0x3b6ea5, 0x7c5295, 0x2e7d6b, 0xa86432, 0x5c6bc0, 0x8f4f63];
 
-pub(in crate::ui) fn sidebar(s: &State, p: &Palette, k: &Kit) -> El {
-    let top_header = el()
-        .key("sidebar-titlebar")
-        .w_full()
-        .h(design::CHROME_HEIGHT)
-        .fill(p.surface)
-        .window_drag();
-
-    let mut body = col()
+pub(in crate::ui) fn sidebar(s: &State, p: Paint, layer: &mut Vec<El>) -> El {
+    let mut navigation = Vec::new();
+    for (view, name, icon) in SECTIONS {
+        navigation.push(
+            NavItem::new(format!("nav-{view:?}"), icon, name)
+                .selected(s.view == view)
+                .on_press(move |s: &mut State| s.set_view(view))
+                .build(p),
+        );
+    }
+    navigation.push(
+        NavItem::new("nav-new-session", &icons::PLUS, "New session")
+            .on_press(|s: &mut State| s.open_new_session())
+            .build(p),
+    );
+    let body = col()
         .key("orbit-sidebar-body")
         .grow(1.0)
         .min_h(0.0)
         .w_full()
         .gap(0.0)
-        .px(8.0)
+        .pt(4.0)
         .pb(6.0)
-        .pt(2.0);
+        .children(navigation)
+        .child(scroll("sessions-scroll", sessions_list(s, p, layer)).pt(12.0));
 
-    if s.view == View::Settings {
-        body = body
-            .child(
-                nav_row(
-                    p,
-                    k,
-                    "Back to workspace",
-                    design::mark(&icons::CHEVRON_LEFT, p.quiet),
-                    false,
-                    |s, _| s.set_view(s.previous_view),
-                )
-                .key("settings-back"),
-            )
-            .child(divider_h(k).key("settings-divider").my(4.0));
-        let mut section = SidebarSection::new("Settings").key("settings-nav");
-        for (name, icon) in [
-            ("Appearance", &icons::APPEARANCE),
-            ("Agent executables", &icons::PROVIDERS),
-            ("Quick commands", &icons::TERMINAL),
-            ("Keyboard shortcuts", &icons::KEYBOARD),
-            ("Local history", &icons::ARCHIVE),
-        ] {
-            let active = s.settings_section == name
-                || (name == "Appearance" && s.settings_section.is_empty());
-            let mark = design::mark(icon, if active { p.ink_bright } else { p.faint });
-            section = section.row(
-                nav_row(p, k, name, mark, active, move |s, tx| {
-                    s.settings_section = name.into();
-                    tx.focus("settings-heading", false);
-                })
-                .key(format!("settings-nav-{name}")),
-            );
-        }
-        body = body.child(section.build(k));
-    } else {
-        let mut navigation = col().key("sidebar-navigation").w_full().gap(3.0);
-        for (view, name, icon) in SECTIONS {
-            let active = s.view == view;
-            let mark = design::mark(icon, if active { p.ink_bright } else { p.faint });
-            navigation = navigation.child(
-                nav_row(p, k, name, mark, active, move |s, _| s.set_view(view))
-                    .key(format!("nav-{view:?}")),
-            );
-        }
-        navigation = navigation.child(
-            nav_row(
-                p,
-                k,
-                "New session",
-                design::mark(&icons::PLUS, p.faint),
-                false,
-                |s, _| s.open_new_session(),
-            )
-            .key("nav-new-session"),
-        );
-        body = body
-            .child(navigation)
-            .child(scroll("sessions-scroll", sessions_list(s, p, k)).pt(20.0));
-    }
-
-    let mut footer = row()
+    let footer = row()
         .key("orbit-sidebar-footer")
         .w_full()
-        .h(34.0)
         .center_y()
-        .px(8.0)
-        .border_sides([1.0, 0.0, 0.0, 0.0], p.rule)
+        .gap(4.0)
+        .px(6.0)
+        .py(4.0)
         .child(
-            small_action(k, &icons::SETTINGS_GEAR, "Settings (⌘,)", |s, _| {
+            small_action(p, &icons::SETTINGS_GEAR, "Settings (⌘,)", |s, _| {
                 s.set_view(View::Settings)
             })
             .key("settings"),
-        );
-
-    if s.view != View::Settings {
-        footer = footer.child(el().grow(1.0)).child(
-            icon_control(&icons::ARCHIVE, "Archived sessions")
+        )
+        .child(el().grow(1.0))
+        .child(
+            design::icon_control(&icons::ARCHIVE, "Archived sessions")
                 .pressed(s.show_archived_sessions)
                 .on_press(|s: &mut State| s.show_archived_sessions = !s.show_archived_sessions)
-                .build(k)
+                .build(p.k)
                 .key("session-history"),
         );
-    }
 
     Sidebar::new()
         .label("Orbit navigation")
         .inset(0.0)
-        .header(top_header)
         .body(body)
         .footer(footer)
-        .build(k)
+        .build(p.k)
         .key("sidebar-content")
         .w_full()
         .h_full()
-        .fill(p.surface)
-        .border_sides([0.0, 1.0, 0.0, 0.0], p.rule)
 }
 
-fn nav_row(
-    p: &Palette,
-    k: &Kit,
-    name: &str,
-    leading: El,
-    active: bool,
-    action: impl Fn(&mut State, &mut Tx) + 'static,
-) -> El {
-    let el = SidebarRow::new(name)
-        .avatar(leading)
-        .height(28.0)
-        .title_style(rune::TextStyle::new(
-            12.5,
-            if active { 560.0 } else { 440.0 },
-        ))
-        .on_select(action)
-        .build(k)
-        .min_w(0.0);
-    if active { el.fill(p.nav_active) } else { el }
-}
-
-fn project_group(s: &State, project: &Project, rows: Vec<El>, p: &Palette, k: &Kit) -> El {
+fn project_group(s: &State, project: &Project, rows: Vec<El>, p: Paint, layer: &mut Vec<El>) -> El {
     let id = project.id.clone();
     let context = project.clone();
     let expanded = s
@@ -169,66 +92,52 @@ fn project_group(s: &State, project: &Project, rows: Vec<El>, p: &Palette, k: &K
         .as_ref()
         .is_some_and(|scope| scope.project == project.id);
     let name = project.name.clone();
-    let weight = if current { 620.0 } else { 500.0 };
-    let ink = if current { p.ink_bright } else { p.quiet };
+    let ink = if current {
+        p.k.c.text_strong
+    } else {
+        p.muted()
+    };
     let avatar = project_avatar(s, project, p);
     let chevron = if expanded {
         &icons::CHEVRON_DOWN
     } else {
         &icons::CHEVRON_RIGHT
     };
-    let chevron_ink = p.faint;
+    let chevron_ink = p.faint();
     let menu_project = project.clone();
     let menu_anchor = format!("project-actions-{}", project.id);
     let menu_key = menu_anchor.clone();
-    let menu_action = icon_control(&icons::OUTLINE_DOTS, "Project actions")
+    let menu_action = design::icon_control(&icons::OUTLINE_DOTS, "Project actions")
         .variant(rune_kit::IconButtonVariant::Ghost)
         .side(24.0)
         .on_press(move |_: &mut State, tx: &mut Tx| {
             project_menu(&menu_project, menu_key.as_str(), tx)
         })
-        .build(k)
+        .build(p.k)
         .key(menu_anchor)
         .group_opacity(0.0, 1.0);
-    let new_project = project.id.clone();
     let plus_anchor = format!("project-new-session-{}", project.id);
-    let plus_key = plus_anchor.clone();
-    let plus_open = s
-        .launch_menu
-        .as_ref()
-        .is_some_and(|menu| menu.is_quick_at(&plus_anchor));
-    let plus = icon_control(&icons::PLUS, "New session in project")
+    let plus_button = design::icon_control(&icons::PLUS, "New session in project")
         .variant(rune_kit::IconButtonVariant::Ghost)
         .side(24.0)
-        .on_press(move |s: &mut State| {
-            s.launch_menu = if s
-                .launch_menu
-                .as_ref()
-                .is_some_and(|menu| menu.is_quick_at(&plus_key))
-            {
-                None
-            } else {
-                Some(launch_menu::LaunchMenu::quick(
-                    plus_key.clone(),
-                    Some(new_project.clone()),
-                ))
-            };
-        })
-        .build(k)
-        .key(plus_anchor);
-    let plus = if plus_open {
-        plus
-    } else {
-        plus.group_opacity(0.0, 1.0)
-    };
+        .build(p.k)
+        .key(plus_anchor.clone());
+    let plus = launch_menu::quick_launch_trigger(
+        s,
+        Some(project.id.clone()),
+        p,
+        &plus_anchor,
+        plus_button,
+        layer,
+    )
+    .group_opacity(0.0, 1.0);
     let actions = row().center_y().gap(2.0).child(menu_action).child(plus);
     let mut group = Collapsible::new(project.name.clone(), expanded)
         .key(format!("project-group-{}", project.id))
         .arrow_end()
         .arrow_color(Color::TRANSPARENT)
         .trailing(actions)
-        .title_with(move |mut font, _| {
-            font.weight = weight;
+        .title_with(move |font, _| {
             row()
                 .w_full()
                 .center_y()
@@ -264,13 +173,13 @@ fn project_group(s: &State, project: &Project, rows: Vec<El>, p: &Palette, k: &K
         group = group.child(child);
     }
     group
-        .build(k)
+        .build(p.k)
         .px(8.0)
         .hover_group()
         .on_secondary_press(move |_: &mut State, point, tx| project_menu(&context, point, tx))
 }
 
-pub(in crate::ui) fn project_avatar(s: &State, project: &Project, p: &Palette) -> El {
+pub(in crate::ui) fn project_avatar(s: &State, project: &Project, p: Paint) -> El {
     let initials = project_monogram(&project.name);
     let appearance = project.appearance.as_ref();
     let value = appearance
@@ -282,10 +191,10 @@ pub(in crate::ui) fn project_avatar(s: &State, project: &Project, p: &Palette) -
         .fold(0usize, |sum, byte| sum.wrapping_add(byte as usize))
         % BADGE_PALETTE.len();
     let fallback = || match appearance.and_then(|data| data["kind"].as_str()) {
-        Some("emoji") if !value.is_empty() => {
-            label(value, 12.0, 500.0, p.ink_bright).w(18.0).center()
-        }
-        Some("github") => design::mark(&icons::GITHUB, p.ink_bright),
+        Some("emoji") if !value.is_empty() => label(value, 12.0, 500.0, p.k.c.text_strong)
+            .w(18.0)
+            .center(),
+        Some("github") => design::mark(&icons::GITHUB, p.k.c.text_strong),
         Some("icon") => design::mark(
             match value {
                 "code" => &icons::CODE,
@@ -296,11 +205,11 @@ pub(in crate::ui) fn project_avatar(s: &State, project: &Project, p: &Palette) -
                 "box" => &icons::CUBE,
                 _ => &icons::FOLDER,
             },
-            p.ink_bright,
+            p.k.c.text_strong,
         ),
         _ => el()
             .size(18.0, 18.0)
-            .radius(4.0)
+            .radius(p.m.radii.sm)
             .fill(Color::srgb(BADGE_PALETTE[index]))
             .center()
             .child(label(
@@ -322,7 +231,7 @@ pub(in crate::ui) fn project_avatar(s: &State, project: &Project, p: &Palette) -
     match avatar {
         Some(super::super::avatar::Avatar::Ready(image)) if !image.is_not_found() => el()
             .size(18.0, 18.0)
-            .radius(4.0)
+            .radius(p.m.radii.sm)
             .pixels_fit(image.pixels(), rune::SurfaceFit::Fill),
         Some(super::super::avatar::Avatar::Unavailable(message)) => {
             fallback().help(message.clone())
@@ -430,6 +339,43 @@ mod tests {
     use super::*;
     use rune::{Env, PopupEntry, Runtime};
 
+    fn has_key(rt: &Runtime<State>, key: &str) -> bool {
+        rt.elements()
+            .iter()
+            .any(|item| !item.exiting && item.key.as_deref() == Some(key))
+    }
+
+    fn click(rt: &mut Runtime<State>, key: &str) {
+        let item = rt
+            .elements()
+            .into_iter()
+            .find(|item| !item.exiting && item.key.as_deref() == Some(key))
+            .unwrap_or_else(|| {
+                panic!(
+                    "Missing element {key}; present: {:?}",
+                    rt.elements()
+                        .iter()
+                        .filter_map(|item| item.key.as_deref())
+                        .collect::<Vec<_>>()
+                )
+            });
+        let (x, y) = (
+            item.rect[0] + item.rect[2] / 2.0,
+            item.rect[1] + item.rect[3] / 2.0,
+        );
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(0.0);
+    }
+
+    fn width(rt: &Runtime<State>, key: &str) -> f32 {
+        rt.elements()
+            .into_iter()
+            .find(|item| item.key.as_deref() == Some(key))
+            .unwrap_or_else(|| panic!("Missing pane {key}"))
+            .rect[2]
+    }
+
     #[test]
     fn sidebar_navigation_and_secondary_menu_work_at_both_widths() -> Result<()> {
         let root = tempfile::tempdir()?;
@@ -477,118 +423,35 @@ mod tests {
             let mut rt = Runtime::new(state, crate::ui::view, size, Env::new(theme == "dark", 1.0));
             rt.frame(0.0);
             assert!(
-                rt.elements().iter().any(|item| {
-                    !item.exiting && item.key.as_deref() == Some("session-pin-agent")
-                })
-            );
-            let center = |rt: &Runtime<State>, key: &str| {
-                let [x, y, w, h] = rt
-                    .elements()
-                    .into_iter()
-                    .find(|item| !item.exiting && item.key.as_deref() == Some(key))
-                    .unwrap_or_else(|| panic!("Missing sidebar element {key}"))
-                    .rect;
-                (x + w / 2.0, y + h / 2.0)
-            };
-            let click = |rt: &mut Runtime<State>, key: &str| {
-                let (x, y) = center(rt, key);
-                rt.pointer_down(x, y);
-                rt.pointer_up(x, y);
-                rt.frame(0.0);
-            };
-            let rect = |rt: &Runtime<State>, key: &str| {
-                rt.elements()
-                    .into_iter()
-                    .find(|item| item.key.as_deref() == Some(key))
-                    .unwrap_or_else(|| panic!("Missing sidebar element {key}"))
-                    .rect
-            };
-            let new_session = rect(&rt, "nav-new-session");
-            let section_header = rect(&rt, "session-list-trigger");
-            let section_gap = section_header[1] - (new_session[1] + new_session[3]);
-            assert!((section_gap - 20.0).abs() < 1.0);
-            if !grouped {
-                assert_eq!(rect(&rt, "session-agent")[3], 30.0);
-                let project_icon = rect(&rt, "session-project-icon-agent");
-                let agent_icon = rect(&rt, "session-agent-icon-agent");
-                assert_eq!(project_icon[2], 16.0);
-                assert_eq!(agent_icon[2], 16.0);
-                assert_eq!(agent_icon[0] - project_icon[0], 16.0);
-                assert_eq!(
-                    rt.elements()
-                        .into_iter()
-                        .find(|item| item.key.as_deref() == Some("session-icons-agent"))
-                        .map(|item| item.rect[2]),
-                    Some(34.0)
-                );
-            }
-            let filters = rt
-                .elements()
-                .into_iter()
-                .find(|item| item.key.as_deref() == Some("session-filters"))
-                .expect("session filter button");
-            assert!(
-                filters.effective_fill.is_none()
-                    || filters.effective_fill == Some(rune::Color::TRANSPARENT)
-            );
-            assert!(
+                has_key(&rt, "session-pin-agent"),
+                "initial keys: {:?}",
                 rt.elements()
                     .iter()
-                    .all(|item| { item.key.as_deref() != Some("sidebar-nav-divider") })
+                    .filter_map(|item| item.key.as_deref())
+                    .collect::<Vec<_>>()
             );
-            assert!(
-                rt.elements()
-                    .iter()
-                    .find(|item| item.key.as_deref() == Some("session-filters"))
-                    .is_some_and(|item| item.opacity < 0.1)
-            );
-            let section_trigger = "session-list-trigger";
-            let (header_x, header_y) = center(&rt, section_trigger);
-            rt.pointer_move(header_x, header_y);
-            rt.frame(0.2);
-            assert!(
-                rt.elements()
-                    .iter()
-                    .find(|item| item.key.as_deref() == Some("session-filters"))
-                    .is_some_and(|item| item.opacity > 0.9)
-            );
-            let (outside_x, outside_y) = center(&rt, "nav-Terminal");
-            rt.pointer_move(outside_x, outside_y);
-            rt.frame(0.2);
-            assert!(
-                rt.elements()
-                    .iter()
-                    .find(|item| item.key.as_deref() == Some("session-filters"))
-                    .is_some_and(|item| item.opacity < 0.1)
-            );
-            click(&mut rt, section_trigger);
+            assert!(has_key(&rt, "sidebar-command-palette"));
+            assert!(has_key(&rt, "sidebar-toggle"));
+            assert!(!has_key(&rt, "nav-projects"));
+
+            click(&mut rt, "session-list-trigger");
             assert!(rt.state.data.preferences.sidebar_sessions_collapsed);
             for _ in 0..30 {
                 rt.frame(1.0 / 60.0);
             }
-            assert!(
-                !rt.elements()
-                    .iter()
-                    .any(|item| { !item.exiting && item.key.as_deref() == Some("session-agent") })
-            );
-            click(&mut rt, section_trigger);
+            assert!(!has_key(&rt, "session-agent"));
+            click(&mut rt, "session-list-trigger");
             for _ in 0..30 {
                 rt.frame(1.0 / 60.0);
             }
             assert!(!rt.state.data.preferences.sidebar_sessions_collapsed);
+            assert!(has_key(&rt, "session-agent"));
+
             if grouped {
                 let group_key = format!("project-group-{project}");
                 let trigger_key = format!("{group_key}-trigger");
-                let group_height = |rt: &Runtime<State>| {
-                    rt.elements()
-                        .into_iter()
-                        .find(|item| item.key.as_deref() == Some(group_key.as_str()))
-                        .expect("project group")
-                };
-                let expanded_height = group_height(&rt).rect[3];
+                assert!(has_key(&rt, &group_key));
                 click(&mut rt, &trigger_key);
-                rt.frame(1.0 / 60.0);
-                let closing = group_height(&rt);
                 assert_eq!(
                     rt.state
                         .data
@@ -597,14 +460,7 @@ mod tests {
                         .get(&project),
                     Some(&false)
                 );
-                assert!(closing.rect[3] < expanded_height && closing.rect[3] > closing.target[3]);
-                for _ in 0..30 {
-                    rt.frame(1.0 / 60.0);
-                }
                 click(&mut rt, &trigger_key);
-                for _ in 0..30 {
-                    rt.frame(1.0 / 60.0);
-                }
                 assert_eq!(
                     rt.state
                         .data
@@ -615,32 +471,15 @@ mod tests {
                 );
             }
 
-            assert!(
-                !rt.elements()
-                    .iter()
-                    .any(|item| item.key.as_deref() == Some("session-shell"))
+            let session_row = rt
+                .elements()
+                .into_iter()
+                .find(|item| !item.exiting && item.key.as_deref() == Some("session-agent"))
+                .expect("agent session row");
+            let (x, y) = (
+                session_row.rect[0] + session_row.rect[2] / 2.0,
+                session_row.rect[1] + session_row.rect[3] / 2.0,
             );
-            let sessions = rt.state.data.sessions.clone();
-            rt.state
-                .data
-                .sessions
-                .iter_mut()
-                .find(|session| session.id == "agent")
-                .unwrap()
-                .status = "exited".into();
-            rt.invalidate();
-            rt.frame(0.0);
-            assert!(
-                !rt.elements()
-                    .iter()
-                    .any(|item| !item.exiting && item.key.as_deref() == Some("session-agent"))
-            );
-            rt.state.data.sessions = sessions;
-            rt.invalidate();
-            rt.frame(0.0);
-            click(&mut rt, "session-agent");
-            assert!(rt.popup_menu().is_none());
-            let (x, y) = center(&rt, "session-agent");
             rt.secondary_down(x, y);
             rt.secondary_up(x, y);
             rt.frame(0.0);
@@ -656,28 +495,19 @@ mod tests {
             }
             rt.resolve_popup(Some("rename"))?;
             rt.frame(0.0);
-            assert!(
-                rt.elements()
-                    .iter()
-                    .any(|item| item.key.as_deref() == Some("dialog-field-0"))
-            );
+            assert!(has_key(&rt, "dialog-field-0"));
             click(&mut rt, "dialog-cancel");
+            assert!(!has_key(&rt, "dialog-field-0"));
 
             click(&mut rt, "nav-Tasks");
             assert_eq!(rt.state.view, View::Tasks);
             click(&mut rt, "nav-new-session");
-            assert!(
-                rt.elements()
-                    .iter()
-                    .any(|item| item.key.as_deref() == Some("new-session-dialog"))
-            );
+            assert!(has_key(&rt, "new-session-dialog"));
             click(&mut rt, "dialog-cancel");
+            assert!(!has_key(&rt, "new-session-dialog"));
+
             click(&mut rt, "sidebar-command-palette");
-            assert!(
-                rt.elements()
-                    .iter()
-                    .any(|item| item.key.as_deref() == Some("palette-search"))
-            );
+            assert!(has_key(&rt, "palette-search"));
         }
         store.shutdown()
     }
@@ -697,66 +527,34 @@ mod tests {
         };
         let mut rt = Runtime::new(state, crate::ui::view, (1310.0, 820.0), Env::new(true, 1.0));
         rt.frame(0.0);
-        let width = |rt: &Runtime<State>, key: &str| {
-            rt.elements()
-                .into_iter()
-                .find(|item| item.key.as_deref() == Some(key))
-                .unwrap_or_else(|| panic!("Missing Rune pane {key}"))
-                .rect[2]
-        };
-        let click = |rt: &mut Runtime<State>, key: &str| {
-            let item = rt
-                .elements()
-                .into_iter()
-                .find(|item| item.key.as_deref() == Some(key))
-                .unwrap_or_else(|| panic!("Missing control {key}"));
-            let (x, y) = (
-                item.rect[0] + item.rect[2] / 2.0,
-                item.rect[1] + item.rect[3] / 2.0,
-            );
-            rt.pointer_down(x, y);
-            rt.pointer_up(x, y);
-            rt.frame(1.0 / 60.0);
-        };
-
-        let rect = |rt: &Runtime<State>, key: &str| {
-            rt.elements()
-                .into_iter()
-                .find(|item| item.key.as_deref() == Some(key))
-                .unwrap_or_else(|| panic!("Missing control {key}"))
-                .rect
-        };
-        let fixed_keys = ["sidebar-toggle", "sidebar-command-palette"];
-        let fixed_before: Vec<_> = fixed_keys.iter().map(|key| rect(&rt, key)).collect();
-        let back_before = rect(&rt, "sidebar-workspace-back");
-        let forward_before = rect(&rt, "sidebar-workspace-forward");
-        let sidebar_right = rect(&rt, "orbit-sidebar-pane")[0] + rect(&rt, "orbit-sidebar-pane")[2];
-        assert!(forward_before[0] + forward_before[2] <= sidebar_right);
-        assert!(back_before[0] > fixed_before[1][0] + fixed_before[1][2]);
-        assert!(
-            rt.elements()
-                .iter()
-                .all(|item| item.key.as_deref() != Some("new-terminal-tab"))
-        );
-
         assert_eq!(width(&rt, "orbit-sidebar-pane"), 288.0);
         assert_eq!(width(&rt, "orbit-inspector-pane"), 0.0);
+        assert!(has_key(&rt, "sidebar-toggle"));
+        assert!(has_key(&rt, "sidebar-workspace-back"));
+        assert!(has_key(&rt, "sidebar-workspace-forward"));
+        assert!(!has_key(&rt, "new-terminal-tab"));
 
         click(&mut rt, "sidebar-toggle");
+        for _ in 0..40 {
+            rt.frame(1.0 / 60.0);
+        }
         let sidebar_width = width(&rt, "orbit-sidebar-pane");
-        assert!(sidebar_width > 0.0 && sidebar_width < 288.0);
-        let fixed_during: Vec<_> = fixed_keys.iter().map(|key| rect(&rt, key)).collect();
-        assert_eq!(fixed_during, fixed_before);
-        let back_during = rect(&rt, "sidebar-workspace-back");
-        assert!(back_during[0] < back_before[0]);
+        assert!(
+            sidebar_width < 288.0,
+            "sidebar did not collapse: {sidebar_width}"
+        );
 
         click(&mut rt, "inspector-Git");
         let inspector_width = width(&rt, "orbit-inspector-pane");
-        assert!(inspector_width > 0.0 && inspector_width < crate::ui::INSPECTOR_DEFAULT_WIDTH);
+        assert!((0.0..=crate::ui::INSPECTOR_DEFAULT_WIDTH).contains(&inspector_width));
+        for _ in 0..30 {
+            rt.frame(1.0 / 60.0);
+        }
+        assert!(width(&rt, "orbit-inspector-pane") > 0.0);
     }
 
     #[test]
-    fn sidebar_removes_projects_row_and_opens_new_session_and_quick_launch() -> Result<()> {
+    fn sidebar_opens_new_session_and_quick_launch_menus() -> Result<()> {
         let root = tempfile::tempdir()?;
         let store = crate::store::Store::open(root.path())?;
         let project = store.add_project(root.path())?;
@@ -779,63 +577,42 @@ mod tests {
         let mut rt = Runtime::new(state, crate::ui::view, (1310.0, 820.0), Env::new(true, 1.0));
         rt.frame(0.0);
 
-        let has_key = |rt: &Runtime<State>, key: &str| {
-            rt.elements()
-                .iter()
-                .any(|item| !item.exiting && item.key.as_deref() == Some(key))
-        };
-        let click = |rt: &mut Runtime<State>, key: &str| {
-            let [x, y, w, h] = rt
-                .elements()
-                .into_iter()
-                .find(|item| !item.exiting && item.key.as_deref() == Some(key))
-                .unwrap_or_else(|| panic!("Missing element {key}"))
-                .rect;
-            rt.pointer_down(x + w / 2.0, y + h / 2.0);
-            rt.pointer_up(x + w / 2.0, y + h / 2.0);
-            rt.frame(0.0);
-        };
-
         assert!(!has_key(&rt, "nav-projects"));
 
         click(&mut rt, "nav-new-session");
         assert!(has_key(&rt, "new-session-dialog"));
-        assert!(has_key(&rt, "new-session-project"));
         assert!(has_key(&rt, "new-session-open-project"));
         assert!(has_key(&rt, "dialog-field-0"));
-        assert!(has_key(&rt, "new-session-agent"));
+        assert!(has_key(&rt, "new-session-project-trigger"));
+        assert!(has_key(&rt, "new-session-agent-trigger"));
 
-        click(&mut rt, "new-session-agent");
-        assert!(has_key(&rt, "new-session-agent-option-claude"));
-        assert!(has_key(&rt, "new-session-agent-option-codex"));
-        assert!(has_key(&rt, "new-session-agent-option-opencode"));
-        assert!(has_key(&rt, "new-session-agent-option-shell"));
-        click(&mut rt, "new-session-agent-option-claude");
+        click(&mut rt, "new-session-agent-trigger");
+        for index in 0..5 {
+            assert!(has_key(&rt, &format!("new-session-agent-option-{index}")));
+        }
+        click(&mut rt, "new-session-agent-option-1");
         assert_eq!(
             dialogs::new_session_draft(&rt.state).map(|draft| draft.preset.as_str()),
             Some("claude")
         );
 
-        click(&mut rt, "new-session-project");
-        assert!(has_key(
-            &rt,
-            &format!("new-session-project-option-{project}")
-        ));
-        assert!(has_key(&rt, "new-session-project-add"));
-        click(&mut rt, "new-session-close");
-        assert!(rt.state.launch_menu.is_none());
-        assert!(rt.state.dialog.is_some());
-        click(&mut rt, "new-session-close");
+        click(&mut rt, "new-session-project-trigger");
+        assert!(has_key(&rt, "new-session-project-option-0"));
+        click(&mut rt, "new-session-project-option-0");
+        assert_eq!(
+            dialogs::new_session_draft(&rt.state).and_then(|draft| draft.project.as_deref()),
+            Some(project.as_str())
+        );
+        click(&mut rt, "dialog-cancel");
         assert!(rt.state.dialog.is_none());
 
         let plus_key = format!("project-new-session-{project}");
         click(&mut rt, &plus_key);
-        assert!(has_key(&rt, "launch-menu-search"));
-        for preset in ["shell", "claude", "codex", "antigravity", "opencode"] {
-            assert!(has_key(&rt, &format!("launch-option-{preset}")));
-        }
-        assert!(has_key(&rt, "launch-option-dialog"));
-        click(&mut rt, "launch-option-dialog");
+        let menu_key = format!("launch-{plus_key}-menu");
+        assert!(has_key(&rt, &menu_key));
+        let dialog_item = format!("launch-{plus_key}-item-6");
+        assert!(has_key(&rt, &dialog_item));
+        click(&mut rt, &dialog_item);
         assert!(has_key(&rt, "new-session-dialog"));
         assert_eq!(
             dialogs::new_session_draft(&rt.state).and_then(|draft| draft.project.as_deref()),

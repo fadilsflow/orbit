@@ -9,6 +9,9 @@ mod terminal;
 const INSPECTOR_DEFAULT_WIDTH: f32 = 360.0;
 const INSPECTOR_MIN_WIDTH: f32 = 220.0;
 const INSPECTOR_MAX_WIDTH: f32 = 560.0;
+const SIDEBAR_DEFAULT_WIDTH: f32 = 288.0;
+const SIDEBAR_MIN_WIDTH: f32 = 220.0;
+const SIDEBAR_MAX_WIDTH: f32 = 410.0;
 
 use std::{
     collections::{HashMap, HashSet},
@@ -19,14 +22,16 @@ use std::{
     time::{Duration, Instant},
 };
 
+use anomaly_rune_ui::{
+    Callout, CommandPalette, DensityProfile, MenuState, Paint, PaletteItem, PaletteState,
+    PickerState, SettingsShell, ShellStyle, ShortcutRecorderState, SidebarState, Tone,
+};
 use anyhow::Result;
 use rune::{
-    App, AppHandle, AppSpec, Color, Cx, El, Key, KeyEvent, TextEdit, Tx, col, el, row, text,
+    App, AppHandle, AppSpec, Chrome, Color, Cx, El, KeyEvent, TextEdit, Tx, WindowOptions, col, el,
+    row, text,
 };
-use rune_kit::{
-    Button, ButtonVariant, Kit,
-    shell::{PaneState, SplitView},
-};
+use rune_kit::shell::{PaneMotion, PaneState, SidebarPeek, SidebarToggle, SplitView};
 
 use crate::{
     domain::{PRESETS, Preferences},
@@ -36,7 +41,7 @@ use crate::{
     workspace::{Data, Launch, Scope, Update, Workspace},
 };
 
-use design::Palette;
+use design::icons;
 use dialogs::{Dialog, Form};
 use terminal::Painted;
 
@@ -71,6 +76,18 @@ type Operation = Box<dyn FnOnce(&mut Workspace) -> Result<Update> + Send>;
 enum Request {
     Run(Operation),
     Quit(rune::QuitCleanup),
+}
+
+struct ShortcutRecorders {
+    states: [ShortcutRecorderState; crate::domain::SHORTCUTS.len()],
+}
+
+impl Default for ShortcutRecorders {
+    fn default() -> Self {
+        Self {
+            states: std::array::from_fn(|_| ShortcutRecorderState::new(None)),
+        }
+    }
 }
 
 #[derive(Default)]
@@ -111,7 +128,16 @@ struct State {
     current_task: Option<String>,
     show_archived_sessions: bool,
     dialog: Option<Dialog>,
-    launch_menu: Option<launch_menu::LaunchMenu>,
+    palette: PaletteState,
+    palette_origin: Option<String>,
+    picker_project: PickerState,
+    picker_agent: PickerState,
+    quick_launch: HashMap<String, MenuState>,
+    settings_pane: panels::SettingsPane,
+    settings_sidebar: SidebarState,
+    shortcut_recorders: ShortcutRecorders,
+    notification_permission: Option<rune_notify::Permission>,
+    notification_checking: bool,
     maximized: Option<String>,
     previous_tab: Option<String>,
     workspace_history: Vec<Scope>,
@@ -124,7 +150,6 @@ struct State {
     tab_zoom: HashMap<String, f32>,
     pane_zoom: HashMap<String, f32>,
     ready: bool,
-    settings_section: String,
     expanded_task: bool,
     show_task_notes: bool,
     show_task_activity: bool,
@@ -137,7 +162,9 @@ impl State {
             let old_preferences = self.data.preferences.clone();
             let preferences = &data.preferences;
             if !self.panes_initialized {
-                self.sidebar_pane = PaneState::new(preferences.sidebar_width).range(220.0, 410.0);
+                self.sidebar_pane = PaneState::new(preferences.sidebar_width)
+                    .range(SIDEBAR_MIN_WIDTH, SIDEBAR_MAX_WIDTH);
+                self.sidebar_pane.set_open(!preferences.sidebar_collapsed);
                 self.git_pane = PaneState::new(INSPECTOR_DEFAULT_WIDTH)
                     .range(INSPECTOR_MIN_WIDTH, INSPECTOR_MAX_WIDTH)
                     .collapsed();
@@ -153,6 +180,7 @@ impl State {
                 self.git_pane.set_open(preferences.git_open);
             }
             self.data = data;
+            self.sync_shortcut_recorders();
             self.ready = true;
             avatar::refresh(self);
             if old_theme != self.data.preferences.theme {
@@ -231,6 +259,7 @@ impl State {
             .get_mut()
             .retain(|id, _| self.frames.contains_key(id));
         if let Some(agents) = update.agents {
+            self.notify_agent_changes(&agents);
             self.agents = agents;
         }
         if let Some(task) = update.selected_task {
@@ -259,6 +288,87 @@ impl State {
             && self.view == View::Terminal
         {
             tx.focus(format!("terminal-{id}"), false);
+        }
+    }
+
+    /// Keeps the shortcut recorder state in sync with persisted preferences without interrupting
+    /// a recorder that is actively listening for a new chord.
+    fn sync_shortcut_recorders(&mut self) {
+        for (index, (action, _)) in crate::domain::SHORTCUTS.iter().enumerate() {
+            let desired = self
+                .data
+                .preferences
+                .shortcuts
+                .get(*action)
+                .and_then(|spec| design::parse_shortcut(spec));
+            let replace = !self.shortcut_recorders.states[index].is_recording()
+                && self.shortcut_recorders.states[index].shortcut() != desired.as_ref();
+            if replace {
+                self.shortcut_recorders.states[index] = ShortcutRecorderState::new(desired);
+            }
+        }
+    }
+
+    fn refresh_notification_permission(&mut self) {
+        if self.notification_checking {
+            return;
+        }
+        let Some(handle) = self.handle.clone() else {
+            return;
+        };
+        self.notification_checking = true;
+        rune_notify::permission(move |permission| {
+            handle.update(move |state, _| {
+                state.notification_permission = Some(permission);
+                state.notification_checking = false;
+            });
+        });
+    }
+
+    fn request_notification_permission(&mut self) {
+        if self.notification_checking {
+            return;
+        }
+        let Some(handle) = self.handle.clone() else {
+            return;
+        };
+        self.notification_checking = true;
+        rune_notify::request_permission(move |permission| {
+            handle.update(move |state, _| {
+                state.notification_permission = Some(permission);
+                state.notification_checking = false;
+            });
+        });
+    }
+
+    fn notify_agent_changes(&self, next: &HashMap<String, (String, Option<String>)>) {
+        if self
+            .notification_permission
+            .is_none_or(|permission| !permission.is_allowed())
+            || !rune_notify::available()
+            || rune_notify::app_focused()
+        {
+            return;
+        }
+        for (id, (_, activity)) in next {
+            let previous = self.agents.get(id).and_then(|(_, prior)| prior.as_deref());
+            let current = activity.as_deref();
+            if previous == current || !matches!(current, Some("done" | "waiting" | "error")) {
+                continue;
+            }
+            let Some(session) = self.data.sessions.iter().find(|session| &session.id == id) else {
+                continue;
+            };
+            let title = match current {
+                Some("done") => "Agent finished",
+                Some("waiting") => "Agent needs attention",
+                _ => "Agent reported an error",
+            };
+            rune_notify::post(
+                &rune_notify::Notification::new(format!("orbit-session-{id}"), title)
+                    .body(session.title.clone())
+                    .info("session", id.as_str()),
+            );
         }
     }
 
@@ -303,9 +413,15 @@ impl State {
         });
     }
 
-    fn open_palette(&mut self) {
-        self.launch_menu = None;
-        self.dialog = Some(Dialog::new(Form::Palette, &[""]));
+    fn open_palette(&mut self, tx: &mut Tx) {
+        self.open_palette_from(tx, None);
+    }
+
+    fn open_palette_from(&mut self, tx: &mut Tx, origin: Option<&str>) {
+        self.close_menus();
+        self.palette_origin = origin.map(str::to_owned);
+        self.palette.open();
+        tx.instant();
     }
 
     fn open_new_session(&mut self) {
@@ -313,17 +429,34 @@ impl State {
     }
 
     fn open_new_session_for(&mut self, project: Option<String>) {
-        self.launch_menu = None;
+        self.close_menus();
+        self.picker_project.close();
+        self.picker_agent.close();
         self.dialog = Some(dialogs::new_session(self, project));
+    }
+
+    fn close_menus(&mut self) {
+        for menu in self.quick_launch.values_mut() {
+            menu.close();
+        }
     }
 
     fn set_view(&mut self, view: View) {
         if view == View::Settings && self.view != View::Settings {
             self.previous_view = self.view;
         }
+        if view != View::Settings {
+            self.settings_sidebar = SidebarState::new(self.settings_sidebar.width);
+        }
         self.view = view;
-        self.launch_menu = None;
-        self.dialog = None;
+        self.close_menus();
+    }
+
+    fn set_settings_pane(&mut self, pane: panels::SettingsPane) {
+        self.settings_pane = pane;
+        if pane == panels::SettingsPane::Permissions {
+            self.refresh_notification_permission();
+        }
     }
 
     fn select(&mut self, scope: Scope) {
@@ -371,7 +504,7 @@ impl State {
     }
 
     fn set_sidebar_width(&mut self, width: f32) {
-        let width = width.round().clamp(220.0, 410.0);
+        let width = width.round().clamp(SIDEBAR_MIN_WIDTH, SIDEBAR_MAX_WIDTH);
         self.sidebar_pane.set_width(width);
         self.data.preferences.sidebar_width = width;
         self.preferences(move |prefs| prefs.sidebar_width = width);
@@ -893,18 +1026,119 @@ fn color_scheme(theme: &str) -> rune::ColorScheme {
     }
 }
 
+fn poll(s: &mut State, _now: f64, _tx: &mut Tx) -> bool {
+    let mut changed = false;
+    if s.panes_initialized && s.sidebar_pane.is_open() == s.data.preferences.sidebar_collapsed {
+        let collapsed = !s.sidebar_pane.is_open();
+        s.data.preferences.sidebar_collapsed = collapsed;
+        s.preferences(move |prefs| prefs.sidebar_collapsed = collapsed);
+        changed = true;
+    }
+    changed
+}
+
+fn focus_changed(s: &mut State, focused: bool, _: &mut Tx) {
+    if focused && s.view == View::Settings && s.settings_pane == panels::SettingsPane::Permissions {
+        s.refresh_notification_permission();
+    }
+}
+
 pub fn run(root: PathBuf) {
     rune::set_app_id("com.raxza.orbit.ade");
     let app = App::new(AppSpec::<State> {
-        min_size: Some((620.0, 420.0)),
-        fonts: &[
-            include_bytes!("../fonts/JetBrainsMono-Regular.woff2"),
-            include_bytes!("../fonts/JetBrainsMono-SemiBold.woff2"),
+        min_size: Some(anomaly_rune_ui::WINDOW.min),
+        fonts: design::fonts(),
+        families: design::families(),
+        scenes: &[
+            ("settings", |s| {
+                s.view = View::Settings;
+                s.settings_pane = panels::SettingsPane::Appearance;
+                s.sync_shortcut_recorders();
+            }),
+            ("settings-agents", |s| {
+                s.view = View::Settings;
+                s.settings_pane = panels::SettingsPane::Executables;
+            }),
+            ("settings-commands", |s| {
+                s.view = View::Settings;
+                s.settings_pane = panels::SettingsPane::QuickCommands;
+            }),
+            ("settings-shortcuts", |s| {
+                s.view = View::Settings;
+                s.settings_pane = panels::SettingsPane::Shortcuts;
+                s.sync_shortcut_recorders();
+            }),
+            ("settings-history", |s| {
+                s.view = View::Settings;
+                s.settings_pane = panels::SettingsPane::History;
+            }),
+            ("settings-permissions", |s| {
+                s.view = View::Settings;
+                s.settings_pane = panels::SettingsPane::Permissions;
+            }),
+            ("settings-about", |s| {
+                s.view = View::Settings;
+                s.settings_pane = panels::SettingsPane::About;
+            }),
+            ("tasks", |s| s.view = View::Tasks),
+            ("control", |s| s.view = View::Control),
+            ("tabs", |s| {
+                s.layout.root = Some(crate::layout::Node::Pane {
+                    pane_id: "pane-1".into(),
+                    session_id: "session-1".into(),
+                });
+                s.layout.focus = Some("session-1".into());
+                s.layout.tabs = Some(crate::layout::Tabs {
+                    active_id: "tab-1".into(),
+                    active_title: Some("Shell 1".into()),
+                    active_custom_title: Some(true),
+                    active_index: 0,
+                    parked: vec![crate::layout::Tab {
+                        id: "tab-2".into(),
+                        custom_title: Some(true),
+                        title: Some("Build logs".into()),
+                        root: crate::layout::Node::Pane {
+                            pane_id: "pane-2".into(),
+                            session_id: "session-2".into(),
+                        },
+                        focus: Some("session-2".into()),
+                    }],
+                });
+            }),
+            ("new-session", |s| {
+                s.dialog = Some(dialogs::new_session(s, None))
+            }),
+            ("new-session-picker", |s| {
+                s.dialog = Some(dialogs::new_session(s, None));
+                let options = launch_menu::LAUNCH_PRESETS
+                    .iter()
+                    .map(|preset| {
+                        anomaly_rune_ui::PickerOption::new(*preset, crate::agent::label(preset))
+                            .icon(design::provider_glyph(preset))
+                    })
+                    .collect::<Vec<_>>();
+                s.picker_agent.open(&options, Some("codex"));
+            }),
+            ("project-dialog", |s| {
+                s.dialog = Some(Dialog::new(Form::Project, &[""]))
+            }),
+            ("palette", |s| s.palette.open()),
         ],
+        poll: Some(poll),
         ..AppSpec::new("Orbit", (1310.0, 820.0), State::default, view)
     })
+    .chrome(Chrome {
+        full_size_content: true,
+        traffic_lights: Some((25.0, 25.0)),
+        drag_regions: true,
+    })
+    .window_options(
+        WindowOptions::default()
+            .min_size(anomaly_rune_ui::WINDOW.min)
+            .resizable(true),
+    )
     .maximized(true)
-    .titlebar(rune::Titlebar::new(design::CHROME_HEIGHT))
+    .on_focus(focus_changed)
     .on_key_capture(shortcut)
     .on_ime(terminal::ime)
     .on_quit_cleanup(Duration::from_secs(4), |state, cleanup, _| {
@@ -919,7 +1153,8 @@ pub fn run(root: PathBuf) {
         }
     })
     .menu_item(rune::MenuItem::about("About Orbit", |s, _| {
-        s.notice = Some("Orbit ADE · Native Rust and Rune".into());
+        s.set_view(View::Settings);
+        s.settings_pane = panels::SettingsPane::About;
     }))
     .color_scheme(rune::ColorScheme::Dark)
     .settle_ready(Duration::from_secs(3), |state| {
@@ -929,16 +1164,19 @@ pub fn run(root: PathBuf) {
     app.init(move || {
         let mut state = State {
             handle: Some(handle.clone()),
-            sidebar_pane: PaneState::new(288.0).range(220.0, 410.0),
+            sidebar_pane: PaneState::new(SIDEBAR_DEFAULT_WIDTH)
+                .range(SIDEBAR_MIN_WIDTH, SIDEBAR_MAX_WIDTH),
             git_pane: PaneState::new(INSPECTOR_DEFAULT_WIDTH)
                 .range(INSPECTOR_MIN_WIDTH, INSPECTOR_MAX_WIDTH)
                 .collapsed(),
+            settings_sidebar: SidebarState::new(DensityProfile::Workspace.metrics().sidebar_w),
             ..State::default()
         };
         match service(root, handle) {
             Ok(worker) => state.service = Some(worker),
             Err(error) => state.error(error),
         }
+        state.refresh_notification_permission();
         state
     })
     .run();
@@ -948,22 +1186,6 @@ fn label(value: impl Into<String>, size: f32, weight: f32, color: Color) -> El {
     text(value.into())
         .font(rune::TextStyle::new(size, weight))
         .color(color)
-}
-
-fn button(k: &Kit, name: impl Into<String>, f: impl Fn(&mut State, &mut Tx) + 'static) -> El {
-    Button::new(name)
-        .variant(ButtonVariant::Ghost)
-        .on_press(f)
-        .press_on_return(true)
-        .build(k)
-}
-
-fn primary(k: &Kit, name: impl Into<String>, f: impl Fn(&mut State, &mut Tx) + 'static) -> El {
-    Button::new(name)
-        .variant(ButtonVariant::Submit)
-        .on_press(f)
-        .press_on_return(true)
-        .build(k)
 }
 
 fn scroll(key: &str, body: El) -> El {
@@ -976,19 +1198,79 @@ fn scroll(key: &str, body: El) -> El {
         .child(body)
 }
 
-fn view(state: &State, cx: &mut Cx<State>) -> El {
-    let dark = match state.data.preferences.theme.as_str() {
-        "dark" => true,
-        "light" => false,
-        _ => cx.env().system_dark,
+fn notice_banner(s: &State, p: Paint) -> Option<El> {
+    let notice = s.notice.as_ref()?;
+    let lower = notice.to_ascii_lowercase();
+    let is_error = lower.contains("error")
+        || lower.contains("unavailable")
+        || lower.contains("failed")
+        || lower.contains("cannot");
+    let (tone, title) = if is_error {
+        (Tone::Danger, "Orbit could not complete that action")
+    } else {
+        (Tone::Accent, "Notice")
     };
-    let palette = Palette::new(dark);
-    let kit = palette.kit();
-    let compact = cx.window_width() < 980.0;
+    Some(
+        row()
+            .key("status-notice")
+            .w_full()
+            .px(p.m.row_px)
+            .pb(8.0)
+            .center_y()
+            .gap(6.0)
+            .child(
+                Callout::new("orbit-notice-callout", tone, title)
+                    .description(notice.clone())
+                    .role("status")
+                    .build(p)
+                    .grow(1.0),
+            )
+            .child(
+                design::icon_control(&icons::CLOSE, "Dismiss notice")
+                    .on_press(|s: &mut State| s.notice = None)
+                    .build(p.k),
+            ),
+    )
+}
+
+fn view(state: &State, cx: &mut Cx<State>) -> El {
+    cx.keyboard_focus_only();
+    let dark = match state.data.preferences.theme.as_str() {
+        "dark" => Some(true),
+        "light" => Some(false),
+        _ => None,
+    };
+    let p = Paint::from_cx(cx, dark, DensityProfile::Workspace);
+    let mut layer = Vec::new();
+    let shell = if state.view == View::Settings {
+        settings_shell(state, &p, cx)
+    } else {
+        workspace_shell(state, &p, cx, &mut layer)
+    };
+    dialogs::mount(state, &p, &mut layer);
+    if state.palette.is_open() {
+        let mut palette = CommandPalette::new(
+            &state.palette,
+            palette_items(state),
+            |s: &mut State| &mut s.palette,
+            run_palette_item,
+        )
+        .placeholder("Jump to a session, task, or command…")
+        .clear_query_on_escape(true);
+        if let Some(origin) = &state.palette_origin {
+            palette = palette.focus_return(origin.clone());
+        }
+        palette.mount(p, &mut layer);
+    }
+    rune_kit::root(shell, layer)
+}
+
+fn workspace_shell(state: &State, p: &Paint, cx: &Cx<State>, layer: &mut Vec<El>) -> El {
     let mut sidebar_pane = if state.panes_initialized {
         state.sidebar_pane
     } else {
-        PaneState::new(state.data.preferences.sidebar_width).range(220.0, 410.0)
+        PaneState::new(state.data.preferences.sidebar_width)
+            .range(SIDEBAR_MIN_WIDTH, SIDEBAR_MAX_WIDTH)
     };
     if !state.panes_initialized {
         sidebar_pane.set_open(!state.data.preferences.sidebar_collapsed);
@@ -1003,205 +1285,363 @@ fn view(state: &State, cx: &mut Cx<State>) -> El {
     if !state.panes_initialized {
         inspector_pane.set_open(state.data.preferences.git_open);
     }
-    if state.view == View::Settings {
-        sidebar_pane.set_open(true);
-    }
-    let sidebar = sidebar_pane.is_open();
-    let sidebar_width = sidebar_pane.width().clamp(220.0, 410.0);
-    let full_screen = cx.is_full_screen();
-    let inset = cx.chrome_insets();
-    let header_animate = (!cx.is_reduced_motion() && !sidebar_pane.is_resizing())
-        .then(|| chrome::header_spring(&kit, sidebar_width));
     let mut main = col()
-        .key("main-column")
-        .grow(1.0)
-        .min_w(0.0)
-        .min_h(0.0)
+        .key("workspace-main")
         .w_full()
         .h_full()
-        .fill(palette.canvas)
-        .clip_fade(0.0, 0.0, 0.0, 0.0)
-        .child(chrome::main_header(
-            state,
-            &palette,
-            &kit,
-            inset,
-            sidebar,
-            full_screen,
-            header_animate,
-        ));
-    if let Some(notice) = &state.notice {
-        let lower = notice.to_ascii_lowercase();
-        let is_error = lower.contains("error")
-            || lower.contains("unavailable")
-            || lower.contains("failed")
-            || lower.contains("cannot");
-        let banner = if is_error {
-            rune_kit::Callout::warning()
-        } else {
-            rune_kit::Callout::info()
-        };
-        main = main.child(
-            banner
-                .banner()
-                .description(notice)
-                .closable()
-                .on_close(|s: &mut State| s.notice = None)
-                .build(&kit)
-                .key("status-notice")
-                .w_full(),
-        );
+        .min_w(0.0)
+        .min_h(0.0)
+        .fill(p.k.c.bg_base);
+    if let Some(notice) = notice_banner(state, *p) {
+        main = main.child(notice);
     }
     main = main.child(
         match state.view {
-            View::Terminal => terminal::workspace(state, &palette, &kit),
-            View::Tasks => panels::tasks(state, &palette, &kit, compact),
-            View::Settings => panels::settings(state, &palette, &kit),
-            View::Control => panels::control(state, &palette, &kit),
+            View::Terminal => terminal::workspace(state, *p),
+            View::Tasks => panels::tasks(state, *p, cx.window_width() < 980.0),
+            View::Control => panels::control(state, *p),
+            View::Settings => unreachable!("settings uses its own shell"),
         }
-        .key("active-surface"),
+        .key("active-surface")
+        .grow(1.0)
+        .min_h(0.0),
     );
-    let sidebar_content = panels::sidebar(state, &palette, &kit);
-    let shell = SplitView::new(main)
+    let sidebar_visible = sidebar_pane.is_open();
+    let sidebar_width = sidebar_pane.width();
+    let sidebar_resizing = sidebar_pane.is_resizing();
+    let sidebar = panels::sidebar(state, *p, layer);
+    let toolbar = chrome::toolbar(state, *p, layer);
+    let split = SplitView::new(main)
         .key("orbit-shell")
         .pane_keys(
             "orbit-sidebar-pane",
             "orbit-main-pane",
             "orbit-inspector-pane",
         )
-        .titlebar(false)
-        .window_drag(false)
-        .hide_sidebar_toggle()
-        .flat_main(true)
-        .frame_inset(0.0)
-        .no_background()
-        .sidebar_padding(0.0, 0.0)
-        .reduced_motion(cx.is_reduced_motion())
-        .sidebar(
-            &sidebar_pane,
-            |s: &mut State| &mut s.sidebar_pane,
-            sidebar_content,
+        .grip_keys("orbit-sidebar-grip", "orbit-inspector-grip")
+        .titlebar_inset(cx.titlebar_inset())
+        .frame_inset(8.0)
+        .toolbar_in_panel()
+        .sidebar_padding(8.0, 8.0)
+        .region_labels("Orbit navigation", "Orbit inspector")
+        .sidebar_toggle(
+            SidebarToggle::new()
+                .labels("Show sidebar", "Hide sidebar")
+                .shortcut("⌘B"),
         )
+        .sidebar_peek(
+            SidebarPeek::new()
+                .edge(16.0, Duration::from_millis(40))
+                .toggle_delay(Duration::from_millis(80))
+                .below(56.0)
+                .hold(15.0, Duration::from_millis(100)),
+        )
+        .toolbar(toolbar)
+        .sidebar(&sidebar_pane, |s: &mut State| &mut s.sidebar_pane, sidebar)
         .on_sidebar_width_change(|s: &mut State, width| s.set_sidebar_width(width))
         .inspector(
             &inspector_pane,
             |s: &mut State| &mut s.git_pane,
-            panels::inspector::inspector(state, &palette, &kit).key("workspace-inspector-slot"),
+            panels::inspector::inspector(state, *p),
         )
         .on_inspector_width_change(|s: &mut State, width| s.git_pane.set_width(width))
-        .build(&kit);
-    let shell = row()
-        .key("orbit-shell-with-activity-rail")
+        .reduced_motion(cx.is_reduced_motion())
+        .grip_tab_stop(true)
+        .pane_motion(
+            PaneMotion::new()
+                .spring(rune::Spring::new(0.3, 0.0))
+                .scale_with_width(480.0, 0.15, 0.3)
+                .fade_tail(0.15),
+        )
+        .main_min_width(240.0)
+        .build(p.k);
+    let rail = panels::inspector::activity_rail(state, *p);
+    let fixed = chrome::fixed_controls(
+        state,
+        *p,
+        cx,
+        sidebar_visible,
+        sidebar_width,
+        sidebar_resizing,
+    );
+    el().key("workspace-window")
         .w_full()
         .h_full()
         .min_w(0.0)
         .min_h(0.0)
-        .child(shell.grow(1.0).min_w(0.0).min_h(0.0))
-        .child(panels::inspector::activity_rail(state, &palette, &kit));
-    let mut root = col()
-        .key("orbit-window")
-        .w_full()
-        .h_full()
-        .pt(inset.top)
-        .fill(palette.surface)
-        .child(shell)
-        .child(chrome::fixed_top_controls(
-            state,
-            &kit,
-            inset,
-            sidebar,
-            full_screen,
-        ))
-        .child(chrome::fixed_nav_controls(
-            state,
-            &kit,
-            inset,
-            sidebar,
-            sidebar_width,
-            full_screen,
-            header_animate,
-        ));
-    if let Some(dialog) = &state.dialog {
-        root = root.child(dialogs::render(state, dialog, &palette, &kit).key("dialog-overlay"));
-    }
-    let mut overlays = Vec::new();
-    launch_menu::render(state, &palette, &kit, &mut overlays);
-    for overlay in overlays {
-        root = root.child(overlay);
-    }
-    root
+        .fill(p.k.c.bg_deep)
+        .child(
+            row()
+                .key("workspace-shell-row")
+                .w_full()
+                .h_full()
+                .min_w(0.0)
+                .min_h(0.0)
+                .child(
+                    col()
+                        .key("workspace-shell-slot")
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .min_h(0.0)
+                        .h_full()
+                        .child(split),
+                )
+                .child(rail),
+        )
+        .children(fixed)
 }
 
-pub(crate) fn shortcut_chord(event: &KeyEvent) -> Option<String> {
-    let mut key = match &event.key {
-        Key::Command(key) => key.to_uppercase().to_string(),
-        Key::Text(key) if key.chars().count() == 1 && !key.chars().next().unwrap().is_control() => {
-            key.to_uppercase()
+fn settings_shell(state: &State, p: &Paint, _cx: &Cx<State>) -> El {
+    let style = ShellStyle::FloatingPanel;
+    let pane = state.settings_pane;
+    let mut content = col().key("settings-page").w_full().gap(p.m.section_gap);
+    if let Some(notice) = notice_banner(state, *p) {
+        content = content.child(notice);
+    }
+    content = content.child(panels::settings_page(state, *p));
+    let body = content;
+    let mut nav = vec![
+        anomaly_rune_ui::NavItem::new("settings-back", &icons::CHEVRON_LEFT, "Back to workspace")
+            .shell(style)
+            .on_press(|s: &mut State| s.set_view(s.previous_view))
+            .build(*p),
+        anomaly_rune_ui::nav_group(*p, "settings-group", "Settings"),
+    ];
+    for item in panels::SettingsPane::ALL {
+        nav.push(
+            anomaly_rune_ui::NavItem::new(
+                format!("settings-nav-{}", item.key()),
+                item.icon(),
+                item.title(),
+            )
+            .selected(state.settings_pane == item)
+            .shell(style)
+            .on_press(move |s: &mut State| s.set_settings_pane(item))
+            .build(*p),
+        );
+    }
+    let footer = text(format!(
+        "Version {} · native ADE",
+        env!("CARGO_PKG_VERSION")
+    ))
+    .key("settings-version")
+    .font(p.tabular(p.meta()))
+    .color(p.faint())
+    .px(p.m.sidebar_px);
+    SettingsShell::new(pane.title(), body)
+        .style(style)
+        .compact_head(
+            el().key("compact-settings-clear")
+                .w(0.0)
+                .h(0.0)
+                .a11y_hidden(),
+        )
+        .nav(nav)
+        .foot(footer)
+        .sidebar(&state.settings_sidebar, |s: &mut State| {
+            &mut s.settings_sidebar
+        })
+        .build(*p)
+}
+
+fn palette_items(state: &State) -> Vec<PaletteItem> {
+    let mut items = Vec::new();
+    for (preset, name) in PRESETS {
+        let keys = if preset == "shell" {
+            shortcut_legends(state, "newSession")
+        } else {
+            Vec::new()
+        };
+        let missing = preset != "shell"
+            && preset != "custom"
+            && state
+                .data
+                .providers
+                .get(preset)
+                .is_some_and(Option::is_none);
+        let title = if preset == "custom" {
+            "Run a command…".to_owned()
+        } else {
+            format!("Run {name}")
+        };
+        let mut item = PaletteItem::new(format!("launch:{preset}"), title, "Agents")
+            .icon(if preset == "custom" {
+                &icons::CODE
+            } else {
+                design::provider_glyph(preset)
+            })
+            .aliases(&["launch", "new", "start"]);
+        if !keys.is_empty() {
+            let refs: Vec<&str> = keys.iter().map(String::as_str).collect();
+            item = item.keys(&refs);
         }
-        Key::Enter => "Enter".into(),
-        Key::Tab => "Tab".into(),
-        Key::Backspace => "Backspace".into(),
-        Key::Left => "ArrowLeft".into(),
-        Key::Right => "ArrowRight".into(),
-        Key::Up => "ArrowUp".into(),
-        Key::Down => "ArrowDown".into(),
-        Key::PageUp => "PageUp".into(),
-        Key::PageDown => "PageDown".into(),
-        _ => return None,
-    };
-    let mut shift = event.mods.shift;
-    match key.as_str() {
-        "{" => key = "[".into(),
-        "}" => key = "]".into(),
-        "+" => {
-            key = "=".into();
-            shift = false;
+        if missing {
+            item = item.subtitle("Configure executable");
         }
-        _ => {}
+        items.push(item);
+        if matches!(preset, "codex" | "claude") {
+            items.push(
+                PaletteItem::new(
+                    format!("resume:{preset}"),
+                    format!("{name} resume picker"),
+                    "Agents",
+                )
+                .icon(&icons::RESET)
+                .aliases(&["continue", "conversation"]),
+            );
+        }
     }
-    let mut chord = String::new();
-    if event.mods.cmd {
-        chord.push_str("Mod+");
+    items.push(
+        PaletteItem::new("workspace:new-session", "New session…", "Workspace")
+            .icon(&icons::PLUS)
+            .aliases(&["terminal", "shell", "agent"]),
+    );
+    for command in &state.data.commands {
+        if command.project_id.as_ref().is_none_or(|project| {
+            state
+                .scope
+                .as_ref()
+                .is_some_and(|scope| &scope.project == project)
+        }) {
+            items.push(
+                PaletteItem::new(
+                    format!("command:{}", command.id),
+                    command.label.clone(),
+                    "Quick commands",
+                )
+                .subtitle("Quick command")
+                .icon(&icons::CODE),
+            );
+        }
     }
-    if event.mods.ctrl {
-        chord.push_str("Ctrl+");
+    items.push(
+        PaletteItem::new(
+            "workspace:open-project",
+            "Open project folder…",
+            "Workspace",
+        )
+        .icon(&icons::FOLDER)
+        .aliases(&["add", "project", "folder"]),
+    );
+    if state.scope.is_some() {
+        items.push(
+            PaletteItem::new("workspace:new-worktree", "New worktree…", "Workspace")
+                .icon(&icons::BRANCH)
+                .aliases(&["branch", "git"]),
+        );
     }
-    if event.mods.alt {
-        chord.push_str("Alt+");
+    for (id, title, icon, action) in [
+        ("view:terminal", "Terminal", &icons::TERMINAL, "Terminal"),
+        ("view:tasks", "Tasks", &icons::CHECKLIST, "Tasks"),
+        ("view:control", "Control Center", &icons::STATUS, "Control"),
+        (
+            "view:settings",
+            "Settings",
+            &icons::SETTINGS_GEAR,
+            "Settings",
+        ),
+    ] {
+        let keys = shortcut_legends(state, action);
+        let mut item = PaletteItem::new(id, title, "Navigation").icon(icon);
+        if !keys.is_empty() {
+            let refs: Vec<&str> = keys.iter().map(String::as_str).collect();
+            item = item.keys(&refs);
+        }
+        items.push(item);
     }
-    if shift {
-        chord.push_str("Shift+");
+    items
+}
+
+fn shortcut_legends(state: &State, action: &str) -> Vec<String> {
+    state
+        .data
+        .preferences
+        .shortcuts
+        .get(action)
+        .filter(|spec| !spec.trim().is_empty())
+        .map(|spec| design::chord_legends(spec))
+        .unwrap_or_default()
+}
+
+fn run_palette_item(s: &mut State, id: &str, tx: &mut Tx) {
+    if let Some(preset) = id.strip_prefix("launch:") {
+        if preset == "custom" {
+            s.dialog = Some(Dialog::new(Form::Custom, &[""]));
+        } else {
+            s.launch(Launch {
+                preset: preset.into(),
+                ..Launch::default()
+            });
+        }
+    } else if let Some(preset) = id.strip_prefix("resume:") {
+        s.launch(Launch {
+            preset: preset.into(),
+            picker: true,
+            ..Launch::default()
+        });
+    } else if let Some(command_id) = id.strip_prefix("command:") {
+        if let Some(command) = s
+            .data
+            .commands
+            .iter()
+            .find(|command| command.id == command_id)
+        {
+            s.launch(Launch {
+                preset: "custom".into(),
+                custom: Some(command.command.clone()),
+                ..Launch::default()
+            });
+        }
+    } else if id == "workspace:open-project" {
+        dialogs::open_folder(s, tx);
+    } else if id == "workspace:new-worktree" {
+        s.dialog = Some(Dialog::new(Form::Worktree, &["", "HEAD"]));
+    } else if id == "workspace:new-session" {
+        s.open_new_session_for(None);
+    } else if id == "view:terminal" {
+        s.set_view(View::Terminal);
+    } else if id == "view:tasks" {
+        s.set_view(View::Tasks);
+    } else if id == "view:control" {
+        s.set_view(View::Control);
+    } else if id == "view:settings" {
+        s.set_view(View::Settings);
     }
-    chord.push_str(&key);
-    Some(chord)
 }
 
 fn shortcut(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
-    if event.key == Key::Escape && s.launch_menu.is_some() {
-        s.launch_menu = None;
-        return true;
-    }
-    if event.key == Key::Escape && s.dialog.is_some() {
-        s.dialog = None;
-        return true;
+    let palette_toggle = s
+        .data
+        .preferences
+        .shortcuts
+        .get("palette")
+        .and_then(|spec| design::parse_chord(spec))
+        .is_some_and(|chord| chord.matches_tx(event, tx));
+    if s.palette.is_open() {
+        if palette_toggle {
+            s.palette.toggle();
+            tx.instant();
+            return true;
+        }
+        return false;
     }
     if s.dialog.is_some() {
-        return dialogs::palette_key(s, event, tx);
-    }
-    let Some(chord) = shortcut_chord(event) else {
         return false;
-    };
-    let Some(action) = s
+    }
+    let action = s
         .data
         .preferences
         .shortcuts
         .iter()
-        .find_map(|(action, binding)| (*binding == chord).then(|| action.clone()))
-    else {
+        .find_map(|(action, binding)| {
+            let chord = design::parse_chord(binding)?;
+            chord.matches_tx(event, tx).then(|| action.clone())
+        });
+    let Some(action) = action else {
         return false;
     };
     match action.as_str() {
-        "palette" => s.open_palette(),
+        "palette" => s.open_palette(tx),
         "newSession" => s.open_new_session(),
         "search" if s.view == View::Terminal => {
             if let Some(id) = s.focused() {

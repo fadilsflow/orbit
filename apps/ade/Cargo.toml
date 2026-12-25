@@ -10,20 +10,27 @@ default = ["diagnostics"]
 diagnostics = ["rune/devtools", "rune/headless"]
 
 [dependencies]
+anomaly-rune-ui = { git = "https://github.com/anomalyco/anomaly-rune-ui", rev = "c173ff532bf40f114d5deabdd90ddb261b7c2934" }
 anyhow = "1"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 libc = "0.2"
 portable-pty = "0.9"
-rune = { git = "https://github.com/anomalyco/rune", rev = "bbd2d2432eeae3c1081cb51c5b8acb3039dd6b9c", default-features = false, features = [
+rune = { git = "https://github.com/anomalyco/rune", rev = "fe9b5cfd5409a32d66958d3ecad4645197ae2c75", default-features = false, features = [
+  "a11y-tree",
   "accessibility",
-  "jpeg",
-  "png",
+  "animated",
+  "animated-icons",
+  "app-drag",
   "embedded-fonts",
+  "icons",
+  "jpeg",
+  "layer-effects",
   "macos-standard-menus",
   "metal-backend",
   "metal-wgsl-compiler",
   "native-file-dialog",
   "partial-damage",
+  "png",
   "retained-paint",
   "terminal-grid",
   "text-edit",
@@ -31,12 +38,13 @@ rune = { git = "https://github.com/anomalyco/rune", rev = "bbd2d2432eeae3c1081cb
   "uber-shaders",
   "woff2",
 ] }
-rune-kit = { git = "https://github.com/anomalyco/rune", rev = "bbd2d2432eeae3c1081cb51c5b8acb3039dd6b9c", default-features = false, features = [
+rune-kit = { git = "https://github.com/anomalyco/rune", rev = "fe9b5cfd5409a32d66958d3ecad4645197ae2c75", default-features = false, features = [
   "code-editor",
   "markdown",
   "shell-layout",
 ] }
-rune-theme-opencode = { git = "https://github.com/anomalyco/rune", rev = "bbd2d2432eeae3c1081cb51c5b8acb3039dd6b9c", features = [
+rune-notify = { git = "https://github.com/anomalyco/rune", rev = "fe9b5cfd5409a32d66958d3ecad4645197ae2c75" }
+rune-theme-opencode = { git = "https://github.com/anomalyco/rune", rev = "fe9b5cfd5409a32d66958d3ecad4645197ae2c75", features = [
   "slim-web-icons",
 ] }
 rusqlite = { version = "0.39", features = ["bundled"] }

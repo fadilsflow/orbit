@@ -1,13 +1,12 @@
 mod new_session;
-mod palette;
 pub(super) use new_session::Draft as NewSessionDraft;
-pub(super) use new_session::provider_missing as new_session_provider_missing;
-pub(super) use palette::key as palette_key;
 use std::fmt;
 
-use design::{danger_button, divider_h, outline_button};
+use anomaly_rune_ui::{
+    Button, ButtonSize, ButtonTone, Callout, ModalPanel, ModalSheet, ModalWidth, ScrimBounds, Tone,
+};
 use rune::{FileDialogOptions, PopupMenu};
-use rune_kit::{Callout, TextField};
+use rune_kit::TextField;
 use uuid::Uuid;
 
 use super::*;
@@ -36,7 +35,6 @@ pub(super) enum Form {
     ProjectName(String),
     RemoveProject(String),
     Appearance(String),
-    Palette,
     NewSession(NewSessionDraft),
     Custom,
     Worktree,
@@ -62,7 +60,6 @@ pub(super) enum Form {
     Workflow(Workflow),
     DeleteWorkflow(String),
     Preset(String),
-    Shortcut(String),
     Typography,
     Quick(Option<QuickCommand>),
     ClearScrollback,
@@ -71,20 +68,18 @@ pub(super) enum Form {
 pub(super) struct Dialog {
     form: Form,
     fields: Vec<TextEdit>,
-    selected: usize,
 }
 
 impl Dialog {
     pub(super) fn new(form: Form, values: &[&str]) -> Self {
         Self {
             form,
-            selected: 0,
             fields: values.iter().map(|value| TextEdit::new(*value)).collect(),
         }
     }
 }
 
-pub(super) fn open_folder(_: &mut State, tx: &mut Tx) {
+pub(super) fn open_folder(_s: &mut State, tx: &mut Tx) {
     tx.open_folder(
         FileDialogOptions {
             title: "Open an Orbit project".into(),
@@ -115,7 +110,6 @@ fn title(form: &Form) -> &str {
         Form::ProjectName(_) => "Rename project",
         Form::RemoveProject(_) => "Remove project?",
         Form::Appearance(_) => "Project appearance",
-        Form::Palette => "Command palette",
         Form::NewSession(_) => "New session",
         Form::Custom => "Run a command",
         Form::Worktree => "Create worktree",
@@ -143,7 +137,6 @@ fn title(form: &Form) -> &str {
         Form::Workflow(_) => "Workflow state",
         Form::DeleteWorkflow(_) => "Delete workflow state?",
         Form::Preset(_) => "Configure executable",
-        Form::Shortcut(_) => "Edit shortcut",
         Form::Typography => "Terminal typography",
         Form::Quick(_) => "Quick command",
         Form::ClearScrollback => "Clear exited scrollback?",
@@ -160,15 +153,12 @@ pub(super) fn new_session(s: &State, project: Option<String>) -> Dialog {
     )
 }
 
+#[cfg(test)]
 pub(super) fn new_session_draft(s: &State) -> Option<&NewSessionDraft> {
     match s.dialog.as_ref()?.form {
         Form::NewSession(ref draft) => Some(draft),
         _ => None,
     }
-}
-
-pub(super) fn new_session_select_width() -> f32 {
-    new_session::SELECT_WIDTH
 }
 
 pub(super) fn set_new_session_project(s: &mut State, project: String) {
@@ -191,42 +181,23 @@ pub(super) fn set_new_session_preset(s: &mut State, preset: String) {
     }
 }
 
-pub(super) fn render(s: &State, d: &Dialog, p: &Palette, k: &Kit) -> El {
-    if let Form::NewSession(draft) = &d.form {
-        let panel = col()
-            .key("dialog")
-            .role("dialog")
-            .label("New session")
-            .w(new_session::DIALOG_WIDTH)
-            .max_w_frac(0.94)
-            .max_h_frac(0.9)
-            .padding(18.0)
-            .radius(12.0)
-            .fill(p.elevated)
-            .border(1.0, p.rule)
-            .modal(false, |s: &mut State| {
-                s.launch_menu = None;
-                s.dialog = None;
-            })
-            .child(new_session::view(s, d, draft, p, k));
-        return col()
-            .key("dialog-backdrop")
-            .absolute(0.0, 0.0)
-            .w_full()
-            .h_full()
-            .center()
-            .fill(k.c.scrim)
-            .child(panel);
+fn modal_width(form: &Form) -> ModalWidth {
+    match form {
+        Form::Task(..) => ModalWidth::Wide,
+        Form::NewSession(_) => ModalWidth::Medium,
+        _ => ModalWidth::Medium,
     }
-    let mut body = col().gap(10.0).w_full();
-    let mut labels: Vec<(&str, bool)> = match &d.form {
+}
+
+fn contact_fields(form: &Form) -> Vec<(&str, bool)> {
+    match form {
         Form::Project => vec![("Absolute folder path", false)],
         Form::ProjectName(_) => vec![("Project name", false)],
         Form::Appearance(_) => vec![
             ("Kind (icon, emoji, letters or github)", false),
             ("Value", false),
         ],
-        Form::Palette => Vec::new(),
+        Form::NewSession(_) => Vec::new(),
         Form::Custom => vec![("Command", true)],
         Form::Worktree => vec![("Worktree name", false), ("Base branch or commit", false)],
         Form::RemoveWorktree(_) => vec![("Type discard to include uncommitted changes", false)],
@@ -280,7 +251,6 @@ pub(super) fn render(s: &State, d: &Dialog, p: &Palette, k: &Kit) -> El {
             ("Closed (yes or no)", false),
         ],
         Form::Preset(_) => vec![("Executable", false), ("Arguments, one per line", true)],
-        Form::Shortcut(_) => vec![("Chord", false)],
         Form::Typography => vec![
             ("Font family", false),
             ("Font size", false),
@@ -289,108 +259,194 @@ pub(super) fn render(s: &State, d: &Dialog, p: &Palette, k: &Kit) -> El {
         ],
         Form::Quick(_) => vec![("Name", false), ("Command", true)],
         _ => Vec::new(),
+    }
+}
+
+fn destructive(form: &Form) -> bool {
+    matches!(
+        form,
+        Form::RemoveProject(_)
+            | Form::Stop(_)
+            | Form::CloseTab(_)
+            | Form::DeleteSession(_)
+            | Form::DeleteTask(_)
+            | Form::DeleteWorkflow(_)
+            | Form::RemoveWorktree(_)
+            | Form::DiscardGitFile(_)
+            | Form::ClearScrollback
+    )
+}
+
+fn confirm_label(form: &Form) -> &'static str {
+    match form {
+        Form::Find(_) => "Find",
+        Form::SearchTasks => "Search",
+        Form::Project => "Open",
+        Form::Stop(_) => "Stop",
+        Form::CloseTab(_) => "Stop and close",
+        Form::ArchiveSession(_) => "Archive",
+        Form::Restart(_, true) => "Resume",
+        Form::Restart(_, false) => "Restart",
+        Form::Concurrent(_) | Form::Custom | Form::StartTask(_) => "Run",
+        Form::DeleteTask(_) | Form::DeleteWorkflow(_) | Form::DeleteSession(_) => "Delete",
+        Form::RemoveWorktree(_) | Form::RemoveProject(_) => "Remove",
+        Form::DiscardGitFile(_) => "Discard",
+        Form::ClearScrollback => "Clear",
+        Form::NewSession(_) => "Start session",
+        _ => "Save",
+    }
+}
+
+pub(super) fn mount(s: &State, p: &Paint, layer: &mut Vec<El>) {
+    let Some(d) = &s.dialog else {
+        return;
     };
-    labels.truncate(d.fields.len());
-    for (index, (name, multi)) in labels.into_iter().enumerate() {
-        let mut input = TextField::new(name, &d.fields[index])
-            .on_edit(move |s: &mut State| &mut s.dialog.as_mut().unwrap().fields[index])
-            .on_submit(|s: &mut State, _| {
-                if !s
-                    .dialog
-                    .as_ref()
-                    .is_some_and(|d| matches!(d.form, Form::Palette))
-                {
-                    submit(s);
-                }
-            });
-        if multi {
+    if let Form::NewSession(draft) = &d.form {
+        // A picker's listbox opens over the modal that holds it, so it mounts after it.
+        let mut popups = Vec::new();
+        let panel = ModalPanel::new("new-session-panel", "New session", ModalWidth::Medium)
+            .body(new_session::view(s, d, draft, *p, &mut popups))
+            .button(
+                Button::new("Cancel")
+                    .tone(ButtonTone::Neutral)
+                    .size(ButtonSize::Regular)
+                    .on_press(|s: &mut State| {
+                        s.dialog = None;
+                        s.picker_project.close();
+                        s.picker_agent.close();
+                    })
+                    .build(*p)
+                    .key("dialog-cancel"),
+            )
+            .button(
+                Button::new("Start session")
+                    .tone(ButtonTone::Primary)
+                    .size(ButtonSize::Regular)
+                    .on_press(|s: &mut State| submit(s))
+                    .build(*p)
+                    .key("dialog-confirm"),
+            )
+            .build(*p);
+        ModalSheet::new("new-session", panel)
+            .bounds(ScrimBounds::Window)
+            .focus_return("nav-new-session")
+            .on_close_tx(|s: &mut State, _| {
+                s.dialog = None;
+                s.picker_project.close();
+                s.picker_agent.close();
+            })
+            .mount(*p, layer);
+        layer.extend(popups);
+        return;
+    }
+    let mut body = col().gap(10.0).w_full();
+    let labels = contact_fields(&d.form);
+    let labels = &labels[..labels.len().min(d.fields.len())];
+    for (index, (name, multi)) in labels.iter().enumerate() {
+        let mut input = TextField::new(*name, &d.fields[index])
+            .on_edit(move |s: &mut State| &mut s.dialog.as_mut().expect("dialog").fields[index])
+            .on_submit(|s: &mut State, _| submit(s));
+        if *multi {
             input = input.multiline();
         }
-        body = body.child(input.build(k).key(format!("dialog-field-{index}")));
+        body = body.child(input.build(p.k).key(format!("dialog-field-{index}")));
     }
     match &d.form {
-        Form::Palette => body = body.child(palette::view(s, d, p, k)),
-        Form::Project => body = body.child(outline_button(k, "Browse…", open_folder)),
+        Form::Project => {
+            body = body.child(
+                Button::new("Browse…")
+                    .tone(ButtonTone::Neutral)
+                    .size(ButtonSize::Regular)
+                    .on_press(open_folder)
+                    .build(*p),
+            );
+        }
         Form::RemoveProject(_) => {
             body = body.child(
-                Callout::warning()
+                Callout::danger("dialog-warning", "Cannot be undone")
                     .description("Orbit will stop the project's terminals and remove its local records. The folder and Git worktrees stay on disk.")
-                    .build(k),
-            )
+                    .build(*p),
+            );
         }
         Form::Stop(_) => {
             body = body.child(
-                Callout::warning()
+                Callout::danger("dialog-warning", "Stop this process?")
                     .description("The process and its children will be stopped. You can reopen the session from history.")
-                    .build(k),
-            )
+                    .build(*p),
+            );
         }
         Form::CloseTab(_) => {
             body = body.child(
-                Callout::warning()
+                Callout::danger("dialog-warning", "Running terminals will stop")
                     .description("Orbit will close every pane in this tab and stop its running terminals. The sessions stay in history.")
-                    .build(k),
-            )
+                    .build(*p),
+            );
         }
         Form::ArchiveSession(_) => {
             body = body.child(
-                Callout::warning()
+                Callout::warning("dialog-warning", "Archive this session?")
                     .description("Orbit will stop the terminal and move the session to Archived. You can restore its history later.")
-                    .build(k),
-            )
+                    .build(*p),
+            );
         }
         Form::DeleteSession(id) => {
-            let name = s.data.sessions.iter().find(|item| &item.id == id)
+            let name = s
+                .data
+                .sessions
+                .iter()
+                .find(|item| &item.id == id)
                 .map_or("this session", |item| item.title.as_str());
             body = body.child(
-                Callout::danger()
+                Callout::danger("dialog-warning", "Permanent deletion")
                     .description(format!("Orbit will close “{name}” and permanently remove its local history and task link. The provider’s conversation files stay on disk."))
-                    .build(k),
-            )
+                    .build(*p),
+            );
         }
         Form::RemoveWorktree(path) => {
             body = body.child(
-                Callout::warning()
+                Callout::warning("dialog-warning", "Remove worktree")
                     .description(path.display().to_string())
-                    .build(k),
-            )
+                    .build(*p),
+            );
         }
         Form::DiscardGitFile(path) => {
             body = body.child(
-                Callout::danger()
+                Callout::danger("dialog-warning", "Discard changes")
                     .description(format!(
                         "Discard unstaged changes in {path}. Untracked files will be deleted."
                     ))
-                    .build(k),
-            )
+                    .build(*p),
+            );
         }
         Form::Concurrent(_) => {
             body = body.child(
-                Callout::warning()
-                    .description("The agents will share the same checkout and can write the same files.")
-                    .build(k),
-            )
+                Callout::warning("dialog-warning", "Shared working directory")
+                    .description(
+                        "The agents will share the same checkout and can write the same files.",
+                    )
+                    .build(*p),
+            );
         }
         Form::ClearScrollback => {
             body = body.child(
-                Callout::warning()
+                Callout::danger("dialog-warning", "Clear stored output")
                     .description("Orbit will delete stored output for exited sessions.")
-                    .build(k),
-            )
+                    .build(*p),
+            );
         }
         Form::DeleteTask(_) => {
             body = body.child(
-                Callout::danger()
+                Callout::danger("dialog-warning", "Delete this task?")
                     .description("The task, checklist, and notes will be deleted. Linked sessions will be kept.")
-                    .build(k),
-            )
+                    .build(*p),
+            );
         }
         Form::DeleteWorkflow(_) => {
             body = body.child(
-                Callout::warning()
+                Callout::warning("dialog-warning", "Delete workflow state")
                     .description("Tasks in this state move to the first remaining state.")
-                    .build(k),
-            )
+                    .build(*p),
+            );
         }
         Form::Task(..) => {
             body = body.child(
@@ -406,99 +462,51 @@ pub(super) fn render(s: &State, d: &Dialog, p: &Palette, k: &Kit) -> El {
                     ),
                     12.0,
                     440.0,
-                    p.quiet,
+                    p.muted(),
                 )
                 .wrap(),
-            )
+            );
         }
         _ => {}
     }
-    let is_palette = matches!(d.form, Form::Palette);
-    let destructive = matches!(
-        d.form,
-        Form::RemoveProject(_)
-            | Form::Stop(_)
-            | Form::CloseTab(_)
-            | Form::DeleteSession(_)
-            | Form::DeleteTask(_)
-            | Form::DeleteWorkflow(_)
-            | Form::RemoveWorktree(_)
-            | Form::DiscardGitFile(_)
-            | Form::ClearScrollback
-    );
-    let width = if matches!(d.form, Form::Task(..)) {
-        640.0
-    } else if is_palette {
-        540.0
+    let alert = destructive(&d.form);
+    let mut panel_builder = if alert {
+        ModalPanel::alert("dialog-panel", title(&d.form), modal_width(&d.form))
     } else {
-        480.0
+        ModalPanel::new("dialog-panel", title(&d.form), modal_width(&d.form))
     };
-    let confirm = match &d.form {
-        Form::Find(_) => "Find",
-        Form::SearchTasks => "Search",
-        Form::Project => "Open",
-        Form::Stop(_) => "Stop",
-        Form::CloseTab(_) => "Stop and close",
-        Form::ArchiveSession(_) => "Archive",
-        Form::Restart(_, true) => "Resume",
-        Form::Restart(_, false) => "Restart",
-        Form::Concurrent(_) | Form::Custom | Form::StartTask(_) => "Run",
-        Form::DeleteTask(_) | Form::DeleteWorkflow(_) | Form::DeleteSession(_) => "Delete",
-        Form::RemoveWorktree(_) | Form::RemoveProject(_) => "Remove",
-        Form::DiscardGitFile(_) => "Discard",
-        Form::ClearScrollback => "Clear",
-        _ => "Save",
-    };
-    let mut panel = col()
-        .key("dialog")
-        .role("dialog")
-        .label(title(&d.form))
-        .w(width)
-        .max_w_frac(0.94)
-        .max_h_frac(0.9)
-        .padding(if is_palette { 14.0 } else { 18.0 })
-        .gap(if is_palette { 10.0 } else { 14.0 })
-        .radius(12.0)
-        .fill(p.elevated)
-        .border(1.0, p.rule)
-        .modal(false, |s: &mut State| s.dialog = None);
-    if !is_palette {
-        panel = panel
-            .child(label(title(&d.form), 17.0, 650.0, p.ink))
-            .child(divider_h(k));
+    if alert {
+        panel_builder = panel_builder.icon(&icons::WARNING, Tone::Danger);
     }
-    panel = panel.child(
-        col()
-            .min_h(0.0)
-            .max_h(530.0)
-            .w_full()
-            .scroll(rune::ScrollSpec::default())
-            .child(body),
-    );
-    if !is_palette {
-        let confirm_el = if destructive {
-            danger_button(k, confirm, |s, _| submit(s))
-        } else {
-            primary(k, confirm, |s, _| submit(s))
-        }
-        .key("dialog-confirm");
-        let actions = row()
-            .w_full()
-            .gap(8.0)
-            .justify_end()
-            .center_y()
-            .child(outline_button(k, "Cancel", |s, _| s.dialog = None).key("dialog-cancel"))
-            .child(confirm_el);
-        panel = panel.child(divider_h(k)).child(actions);
-    }
-    col()
-        .key("dialog-backdrop")
-        .absolute(0.0, 0.0)
-        .w_full()
-        .h_full()
-        .center()
-        .fill(k.c.scrim)
-        .child(panel)
+    let panel = panel_builder
+        .body(body)
+        .button(
+            Button::new("Cancel")
+                .tone(ButtonTone::Neutral)
+                .size(ButtonSize::Regular)
+                .on_press(|s: &mut State| s.dialog = None)
+                .build(*p)
+                .key("dialog-cancel"),
+        )
+        .button(
+            Button::new(confirm_label(&d.form))
+                .tone(if alert {
+                    ButtonTone::Danger
+                } else {
+                    ButtonTone::Primary
+                })
+                .size(ButtonSize::Regular)
+                .on_press(|s: &mut State| submit(s))
+                .build(*p)
+                .key("dialog-confirm"),
+        )
+        .build(*p);
+    ModalSheet::new("dialog", panel)
+        .bounds(ScrimBounds::Window)
+        .click_outside(!alert)
+        .focus_return("active-surface")
+        .on_close_tx(|s: &mut State, _| s.dialog = None)
+        .mount(*p, layer);
 }
 
 fn submit(s: &mut State) {
@@ -526,7 +534,6 @@ fn submit(s: &mut State) {
             let (id, kind, appearance) = (id.clone(), value(0), value(1));
             s.change(move |core| core.store.set_appearance(&id, &kind, &appearance));
         }
-        Form::Palette => s.dialog = Some(dialog),
         Form::NewSession(draft) => new_session::submit(s, draft, value(0)),
         Form::Custom => s.launch(Launch {
             preset: "custom".into(),
@@ -746,22 +753,6 @@ fn submit(s: &mut State) {
                 let entry = settings.presets.entry(id).or_default();
                 entry.executable = executable.trim().into();
                 entry.args = args.lines().map(str::to_owned).collect();
-            });
-        }
-        Form::Shortcut(id) => {
-            let (id, chord) = (id.clone(), value(0).trim().to_owned());
-            s.change(move |core| {
-                let mut settings = core.store.preferences()?;
-                anyhow::ensure!(
-                    chord.is_empty()
-                        || !settings
-                            .shortcuts
-                            .iter()
-                            .any(|(action, value)| action != &id && value == &chord),
-                    "That shortcut is already assigned"
-                );
-                settings.shortcuts.insert(id, chord);
-                core.store.save_preferences(&settings)
             });
         }
         Form::Typography => {

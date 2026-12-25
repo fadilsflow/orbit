@@ -9,8 +9,10 @@ use rune::{
 
 use super::*;
 use crate::{domain::AgentState, layout::Node};
-use design::{divider_v, icon_control, icons, keycaps, mark, provider_glyph, small_action};
-use rune_kit::{Badge, BadgeVariant, KeybindVariant};
+use anomaly_rune_ui::{StatusPill, Tone};
+use design::{
+    button, divider_v, icon_control, icons, keycaps, mark, primary, provider_glyph, small_action,
+};
 use rune_kit::{CodeView, diff::DiffView};
 
 use menu::pane_session_menu;
@@ -48,7 +50,7 @@ fn clip(element: El) -> El {
 }
 
 /// Terminal tabs rendered directly inside the unified 38px main header (exact Orca layout).
-pub(super) fn header_tabs(s: &State, p: &Palette, k: &Kit) -> El {
+pub(super) fn header_tabs(s: &State, p: Paint, layer: &mut Vec<El>) -> El {
     let tabs = s.layout.all_tabs();
     let has_tabs = !tabs.is_empty() || !s.file_tabs.is_empty();
     let mut strip = row().key("terminal-tabs").h_full().center_y().gap(4.0);
@@ -86,14 +88,22 @@ pub(super) fn header_tabs(s: &State, p: &Palette, k: &Kit) -> El {
                 .shrink()
                 .child(provider_mark(
                     provider,
-                    if selected { p.ink_bright } else { p.quiet },
+                    if selected {
+                        p.k.c.text_strong
+                    } else {
+                        p.muted()
+                    },
                 ))
                 .child(
                     label(
                         name,
-                        12.0,
+                        13.0,
                         if selected { 580.0 } else { 460.0 },
-                        if selected { p.ink_bright } else { p.quiet },
+                        if selected {
+                            p.k.c.text_strong
+                        } else {
+                            p.muted()
+                        },
                     )
                     .truncate()
                     .shrink(),
@@ -109,11 +119,10 @@ pub(super) fn header_tabs(s: &State, p: &Palette, k: &Kit) -> El {
                 .child(title);
             if pane_count > 1 {
                 content = content.child(
-                    Badge::new(pane_count.to_string())
-                        .variant(BadgeVariant::Subtle)
-                        .mono()
-                        .non_live()
-                        .build(k),
+                    StatusPill::new(pane_count.to_string())
+                        .tone(Tone::Muted)
+                        .compact(true)
+                        .build(p),
                 );
             }
             let select = rune_kit::headless::Button::new(content)
@@ -129,7 +138,7 @@ pub(super) fn header_tabs(s: &State, p: &Palette, k: &Kit) -> El {
             let close = icon_control(&icons::CLOSE, &close_label)
                 .side(20.0)
                 .on_press(move |s: &mut State, _tx: &mut Tx| s.close_tab(&close_id))
-                .build(k)
+                .build(p.k)
                 .key(format!("tab-close-{id}"));
             let close = if selected {
                 close
@@ -141,21 +150,25 @@ pub(super) fn header_tabs(s: &State, p: &Palette, k: &Kit) -> El {
                     .key(format!("tab-{id}"))
                     .center_y()
                     .gap(2.0)
-                    .h(26.0)
+                    .h(p.m.row_h_compact)
                     .min_w(54.0)
                     .max_w(220.0)
                     .pr(2.0)
-                    .radius(5.0)
+                    .radius(p.m.radii.sm)
                     .fill(if selected {
-                        p.selected
+                        p.k.c.layer_03
                     } else {
                         Color::TRANSPARENT
                     })
-                    .hover_fill(if selected { p.selected } else { p.hover })
+                    .hover_fill(if selected {
+                        p.k.c.layer_03
+                    } else {
+                        p.k.c.hover
+                    })
                     .border(
                         1.0,
                         if selected {
-                            Color::srgb(if p.dark { 0x3c3c3c } else { 0xd0d4dc })
+                            Color::srgb(if p.dark() { 0x3c3c3c } else { 0xd0d4dc })
                         } else {
                             Color::TRANSPARENT
                         },
@@ -245,23 +258,22 @@ pub(super) fn header_tabs(s: &State, p: &Palette, k: &Kit) -> El {
             );
         }
     }
-    let mut strip = add_file_tabs(strip, s, p, k);
+    let mut strip = add_file_tabs(strip, s, p);
     if has_tabs {
-        strip = strip.child(
-            small_action(k, &icons::PLUS, "New session", |s, _| {
-                s.launch_menu = if s
-                    .launch_menu
-                    .as_ref()
-                    .is_some_and(|menu| menu.is_quick_at("new-terminal-tab"))
-                {
-                    None
-                } else {
-                    let project = s.scope.as_ref().map(|scope| scope.project.clone());
-                    Some(launch_menu::LaunchMenu::quick("new-terminal-tab", project))
-                };
-            })
-            .key("new-terminal-tab"),
-        );
+        let plus_key = "new-terminal-tab";
+        let plus_button = icon_control(&icons::PLUS, "New session")
+            .side(24.0)
+            .build(p.k)
+            .key(plus_key);
+        let project = s.scope.as_ref().map(|scope| scope.project.clone());
+        strip = strip.child(launch_menu::quick_launch_trigger(
+            s,
+            project,
+            p,
+            plus_key,
+            plus_button,
+            layer,
+        ));
     }
     row()
         .key("terminal-tab-bar")
@@ -285,7 +297,7 @@ pub(super) fn header_tabs(s: &State, p: &Palette, k: &Kit) -> El {
         .child(el().key("terminal-tab-spacer").grow(1.0))
 }
 
-fn add_file_tabs(mut strip: El, s: &State, p: &Palette, k: &Kit) -> El {
+fn add_file_tabs(mut strip: El, s: &State, p: Paint) -> El {
     for tab in &s.file_tabs {
         let id = tab.id.clone();
         let close_id = id.clone();
@@ -304,14 +316,22 @@ fn add_file_tabs(mut strip: El, s: &State, p: &Palette, k: &Kit) -> El {
                 } else {
                     rune_kit::file_icon(&tab.title)
                 },
-                if selected { p.ink_bright } else { p.quiet },
+                if selected {
+                    p.k.c.text_strong
+                } else {
+                    p.muted()
+                },
             ))
             .child(
                 label(
                     &tab.title,
-                    12.0,
+                    13.0,
                     if selected { 580.0 } else { 460.0 },
-                    if selected { p.ink_bright } else { p.quiet },
+                    if selected {
+                        p.k.c.text_strong
+                    } else {
+                        p.muted()
+                    },
                 )
                 .truncate()
                 .max_w(150.0),
@@ -321,16 +341,20 @@ fn add_file_tabs(mut strip: El, s: &State, p: &Palette, k: &Kit) -> El {
                 .key(format!("workspace-file-tab-{}", tab.id))
                 .center_y()
                 .gap(2.0)
-                .h(26.0)
+                .h(p.m.row_h_compact)
                 .max_w(220.0)
                 .pr(2.0)
-                .radius(5.0)
+                .radius(p.m.radii.sm)
                 .fill(if selected {
-                    p.selected
+                    p.k.c.layer_03
                 } else {
                     Color::TRANSPARENT
                 })
-                .hover_fill(if selected { p.selected } else { p.hover })
+                .hover_fill(if selected {
+                    p.k.c.layer_03
+                } else {
+                    p.k.c.hover
+                })
                 .hover_group()
                 .child(
                     rune_kit::headless::Button::new(content)
@@ -352,26 +376,26 @@ fn add_file_tabs(mut strip: El, s: &State, p: &Palette, k: &Kit) -> El {
                     icon_control(&icons::CLOSE, &format!("Close {}", tab.title))
                         .side(20.0)
                         .on_press(move |s: &mut State, _: &mut Tx| s.close_file_tab(&close_id))
-                        .build(k),
+                        .build(p.k),
                 ),
         );
     }
     strip
 }
 
-pub(super) fn workspace(s: &State, p: &Palette, k: &Kit) -> El {
+pub(super) fn workspace(s: &State, p: Paint) -> El {
     let content = if let Some(tab) = s
         .active_file_tab
         .as_ref()
         .and_then(|id| s.file_tabs.iter().find(|tab| &tab.id == id))
     {
-        file_workspace(tab, s, p, k)
+        file_workspace(tab, s, p)
     } else if let Some(id) = &s.maximized {
-        pane(s, p, k, id)
+        pane(s, p, id)
     } else if let Some(root) = &s.layout.root {
-        node(s, p, k, root)
+        node(s, p, root)
     } else {
-        empty_workspace(s, p, k)
+        empty_workspace(s, p)
     }
     .key("terminal-content");
     let body = row()
@@ -387,31 +411,31 @@ pub(super) fn workspace(s: &State, p: &Palette, k: &Kit) -> El {
         .min_w(0.0)
         .w_full()
         .child(body)
-        .child(status_bar(s, p, k))
+        .child(status_bar(s, p))
 }
 
-fn file_workspace(tab: &FileTab, s: &State, p: &Palette, k: &Kit) -> El {
+fn file_workspace(tab: &FileTab, s: &State, p: Paint) -> El {
     let title = row()
         .key("file-preview-path")
         .w_full()
-        .h(42.0)
+        .h(p.m.row_h)
         .center_y()
         .gap(7.0)
-        .px(18.0)
-        .fill(p.canvas)
-        .border_sides([0.0, 0.0, 1.0, 0.0], p.rule)
-        .child(label("orbit", 12.0, 500.0, p.quiet))
-        .child(label("›", 12.0, 500.0, p.faint))
+        .px(p.m.row_px)
+        .fill(p.k.c.bg_base)
+        .border_sides([0.0, 0.0, 1.0, 0.0], p.k.c.border_muted)
+        .child(label("orbit", 13.0, 500.0, p.muted()))
+        .child(label("›", 13.0, 500.0, p.faint()))
         .child(mark(
             if tab.diff {
                 &icons::BRANCH
             } else {
                 rune_kit::file_icon(&tab.title)
             },
-            p.quiet,
+            p.muted(),
         ))
         .child(
-            label(&tab.title, 12.0, 560.0, p.ink_bright)
+            label(&tab.title, 13.0, 560.0, p.k.c.text_strong)
                 .grow(1.0)
                 .truncate(),
         )
@@ -423,18 +447,18 @@ fn file_workspace(tab: &FileTab, s: &State, p: &Palette, k: &Kit) -> El {
             },
             11.0,
             450.0,
-            p.faint,
+            p.faint(),
         ));
     let content = if tab.diff {
         DiffView::new(|s: &State| &s.diff_model, |s: &mut State| &mut s.diff_model)
-            .build(s, k)
+            .build(s, p.k)
             .grow(1.0)
             .min_w(0.0)
             .min_h(0.0)
     } else {
         CodeView::new(&tab.content)
             .language(&tab.language)
-            .build(k)
+            .build(p.k)
             .grow(1.0)
             .min_w(0.0)
             .min_h(0.0)
@@ -444,12 +468,12 @@ fn file_workspace(tab: &FileTab, s: &State, p: &Palette, k: &Kit) -> El {
         .w_full()
         .h_full()
         .min_h(0.0)
-        .fill(p.canvas)
+        .fill(p.k.c.bg_base)
         .child(title)
         .child(content)
 }
 
-fn empty_workspace(s: &State, p: &Palette, k: &Kit) -> El {
+fn empty_workspace(s: &State, p: Paint) -> El {
     let open = s.scope.is_some();
     let title = if !s.ready {
         "Opening workspace…"
@@ -458,15 +482,15 @@ fn empty_workspace(s: &State, p: &Palette, k: &Kit) -> El {
     } else {
         "Open a project folder"
     };
-    let mut body = col()
-        .w_full()
-        .grow(1.0)
-        .padding(24.0)
-        .center()
-        .gap(12.0)
-        .fill(p.surface)
-        .child(design::brand_logo(52.0))
-        .child(label(title, 24.0, 650.0, p.ink));
+    let description = if !s.ready {
+        "Reading projects, sessions, and layouts from the local Orbit database."
+    } else if open {
+        "Start a shell or an Agent Session in the selected project. Your terminal history stays local."
+    } else {
+        "Choose a project folder to register it and start terminal sessions."
+    };
+    let mut empty = anomaly_rune_ui::EmptyState::new("workspace-empty", &design::ORBIT_MARK, title)
+        .description(description);
     if s.ready {
         let actions = if open {
             col()
@@ -477,7 +501,7 @@ fn empty_workspace(s: &State, p: &Palette, k: &Kit) -> El {
                         .center_y()
                         .gap(8.0)
                         .child(
-                            primary(k, "New shell", |s, _| {
+                            primary(p, "New shell", |s, _| {
                                 s.launch(Launch {
                                     preset: "shell".into(),
                                     ..Launch::default()
@@ -485,8 +509,8 @@ fn empty_workspace(s: &State, p: &Palette, k: &Kit) -> El {
                             })
                             .key("empty-new-shell"),
                         )
-                        .child(design::outline_button(k, "Launch agent…", |s, _| {
-                            s.dialog = Some(Dialog::new(Form::Palette, &[""]))
+                        .child(design::outline_button(p, "Launch agent…", |s, tx| {
+                            s.open_palette(tx)
                         })),
                 )
                 .child(
@@ -497,35 +521,42 @@ fn empty_workspace(s: &State, p: &Palette, k: &Kit) -> El {
                             row()
                                 .center_y()
                                 .gap(5.0)
-                                .child(keycaps(k, "Mod+T", KeybindVariant::Ghost))
-                                .child(label("Shell", 11.0, 480.0, p.faint)),
+                                .child(keycaps(p, "Mod+T"))
+                                .child(label("Shell", 11.0, 480.0, p.faint())),
                         )
                         .child(
                             row()
                                 .center_y()
                                 .gap(5.0)
-                                .child(keycaps(k, "Mod+K", KeybindVariant::Ghost))
-                                .child(label("Commands", 11.0, 480.0, p.faint)),
+                                .child(keycaps(p, "Mod+K"))
+                                .child(label("Commands", 11.0, 480.0, p.faint())),
                         )
                         .child(
                             row()
                                 .center_y()
                                 .gap(5.0)
-                                .child(keycaps(k, "Mod+D", KeybindVariant::Ghost))
-                                .child(label("Split", 11.0, 480.0, p.faint)),
+                                .child(keycaps(p, "Mod+D"))
+                                .child(label("Split", 11.0, 480.0, p.faint())),
                         ),
                 )
         } else {
             row().center_y().child(
-                primary(k, "Open Folder…", super::dialogs::open_folder).key("empty-open-folder"),
+                primary(p, "Open Folder…", super::dialogs::open_folder).key("empty-open-folder"),
             )
         };
-        body = body.child(actions);
+        empty = empty.action(actions);
     }
-    body
+    col()
+        .key("workspace-empty-shell")
+        .grow(1.0)
+        .w_full()
+        .h_full()
+        .min_h(0.0)
+        .center()
+        .child(empty.build(p).max_w(p.m.content_max))
 }
 
-fn status_bar(s: &State, p: &Palette, k: &Kit) -> El {
+fn status_bar(s: &State, p: Paint) -> El {
     let focused = s.layout.focus.as_deref();
     let session = focused.and_then(|id| s.data.sessions.iter().find(|session| session.id == id));
     let live = s
@@ -537,28 +568,32 @@ fn status_bar(s: &State, p: &Palette, k: &Kit) -> El {
     let mut bar = row()
         .key("terminal-status-bar")
         .w_full()
-        .h(26.0)
+        .h(p.m.row_h_compact)
         .center_y()
         .gap(7.0)
-        .px(11.0)
-        .fill(p.surface)
-        .border_sides([1.0, 0.0, 0.0, 0.0], p.rule)
+        .px(12.0)
+        .fill(p.k.c.bg_deep)
+        .border_sides([1.0, 0.0, 0.0, 0.0], p.k.c.border_muted)
         .child(
             el().key("status-live-dot")
                 .size(6.0, 6.0)
                 .radius(3.0)
-                .fill(if live > 0 { p.green } else { p.faint })
+                .fill(if live > 0 { p.success() } else { p.faint() })
                 .a11y_hidden(),
         )
-        .child(label(format!("{live} live"), 10.5, 500.0, p.quiet).key("status-live-count"));
+        .child(label(format!("{live} live"), 11.0, 500.0, p.muted()).key("status-live-count"));
     if let Some(branch) = s.git.as_ref().and_then(|git| git.branch.as_deref()) {
-        bar = bar.child(divider_v(k).key("status-branch-sep")).child(
+        bar = bar.child(divider_v(p).key("status-branch-sep")).child(
             row()
                 .key("status-branch")
                 .center_y()
                 .gap(4.0)
-                .child(rune::icon(&icons::BRANCH, 11.5).color(p.faint))
-                .child(label(branch, 10.5, 480.0, p.quiet).truncate().max_w(160.0)),
+                .child(rune::icon(&icons::BRANCH, 11.5).color(p.faint()))
+                .child(
+                    label(branch, 11.0, 480.0, p.muted())
+                        .truncate()
+                        .max_w(160.0),
+                ),
         );
     }
     bar = bar.child(el().key("status-spacer").grow(1.0));
@@ -575,9 +610,9 @@ fn status_bar(s: &State, p: &Palette, k: &Kit) -> El {
                 .gap(4.0)
                 .min_w(0.0)
                 .shrink()
-                .child(rune::icon(&icons::FOLDER, 11.5).color(p.faint))
+                .child(rune::icon(&icons::FOLDER, 11.5).color(p.faint()))
                 .child(
-                    label(name, 10.5, 480.0, p.quiet)
+                    label(name, 11.0, 480.0, p.muted())
                         .truncate()
                         .shrink()
                         .help(session.cwd.display().to_string()),
@@ -589,9 +624,9 @@ fn status_bar(s: &State, p: &Palette, k: &Kit) -> El {
     {
         if frame.scroll > 0 {
             let session = id.to_owned();
-            bar = bar.child(divider_v(k).key("status-scroll-sep")).child(
+            bar = bar.child(divider_v(p).key("status-scroll-sep")).child(
                 button(
-                    k,
+                    p,
                     format!("{} lines back  ↓", frame.scroll),
                     move |s, _| {
                         let session = session.clone();
@@ -603,25 +638,25 @@ fn status_bar(s: &State, p: &Palette, k: &Kit) -> El {
                 .key("terminal-scroll-bottom"),
             );
         }
-        bar = bar.child(divider_v(k).key("status-dim-sep")).child(
+        bar = bar.child(divider_v(p).key("status-dim-sep")).child(
             label(
                 format!("{} × {}", frame.cols, frame.rows.len()),
-                10.5,
+                11.0,
                 500.0,
-                p.faint,
+                p.faint(),
             )
             .key("status-dimensions")
-            .font(TextStyle::new(10.5, 500.0).mono())
+            .font(TextStyle::new(11.0, 500.0).mono())
             .help(format!("{} lines in scrollback", frame.history)),
         );
     }
-    bar = bar.child(divider_v(k).key("status-cmd-sep")).child(
+    bar = bar.child(divider_v(p).key("status-cmd-sep")).child(
         row()
             .key("status-commands")
             .center_y()
             .gap(4.0)
-            .child(keycaps(k, "Mod+K", KeybindVariant::Ghost))
-            .child(label("Commands", 10.5, 480.0, p.faint)),
+            .child(keycaps(p, "Mod+K"))
+            .child(label("Commands", 11.0, 480.0, p.faint())),
     );
     bar
 }
@@ -655,9 +690,9 @@ pub(super) fn tab_title(s: &State) -> String {
         .unwrap_or_else(|| "Terminal".into())
 }
 
-fn node(s: &State, p: &Palette, k: &Kit, node_value: &Node) -> El {
+fn node(s: &State, p: Paint, node_value: &Node) -> El {
     match node_value {
-        Node::Pane { session_id, .. } => pane(s, p, k, session_id),
+        Node::Pane { session_id, .. } => pane(s, p, session_id),
         Node::Split {
             split_id,
             direction,
@@ -672,7 +707,7 @@ fn node(s: &State, p: &Palette, k: &Kit, node_value: &Node) -> El {
             let handle = el()
                 .key(format!("divider-{id}"))
                 .center()
-                .hover_fill(p.accent.alpha(0.35))
+                .hover_fill(p.accent().alpha(0.35))
                 .cursor(if horizontal {
                     rune::Cursor::ResizeEw
                 } else {
@@ -715,12 +750,12 @@ fn node(s: &State, p: &Palette, k: &Kit, node_value: &Node) -> El {
                 handle
                     .w(4.0)
                     .h_full()
-                    .child(el().w(1.0).h_full().fill(p.rule).a11y_hidden())
+                    .child(el().w(1.0).h_full().fill(p.k.c.border_muted).a11y_hidden())
             } else {
                 handle
                     .h(4.0)
                     .w_full()
-                    .child(el().h(1.0).w_full().fill(p.rule).a11y_hidden())
+                    .child(el().h(1.0).w_full().fill(p.k.c.border_muted).a11y_hidden())
             };
             let split = if horizontal { row() } else { col() };
             let measured = id.clone();
@@ -735,19 +770,14 @@ fn node(s: &State, p: &Palette, k: &Kit, node_value: &Node) -> El {
                 .h_full()
                 .min_h(0.0)
                 .min_w(0.0)
-                .child(node(s, p, k, first).grow(ratio).min_h(0.0).min_w(0.0))
+                .child(node(s, p, first).grow(ratio).min_h(0.0).min_w(0.0))
                 .child(handle)
-                .child(
-                    node(s, p, k, second)
-                        .grow(1.0 - ratio)
-                        .min_h(0.0)
-                        .min_w(0.0),
-                )
+                .child(node(s, p, second).grow(1.0 - ratio).min_h(0.0).min_w(0.0))
         }
     }
 }
 
-fn pane(s: &State, p: &Palette, k: &Kit, id: &str) -> El {
+fn pane(s: &State, p: Paint, id: &str) -> El {
     let running = s
         .data
         .sessions
@@ -758,9 +788,9 @@ fn pane(s: &State, p: &Palette, k: &Kit, id: &str) -> El {
     let failure = info.and_then(|session| session.error.as_deref());
     let selected = s.layout.focus.as_deref() == Some(id);
     let pane_background = if selected {
-        p.canvas
+        p.k.c.bg_base
     } else {
-        p.canvas.mix(p.surface, 0.45)
+        p.k.c.bg_base.mix(p.k.c.bg_deep, 0.45)
     };
     let focus_id = id.to_owned();
     let close_id = id.to_owned();
@@ -772,42 +802,51 @@ fn pane(s: &State, p: &Palette, k: &Kit, id: &str) -> El {
     let mut header = row()
         .key(format!("pane-header-{id}"))
         .drag_payload(PaneDrag(id.to_owned()))
-        .h(28.0)
+        .h(p.m.row_h_compact)
         .w_full()
-        .px(10.0)
+        .px(12.0)
         .gap(5.0)
         .center_y()
         .fill(pane_background)
         .on_press(move |s: &mut State, tx: &mut Tx| focus(s, &activate_id, tx))
         .child(provider_mark(
             provider,
-            if selected { p.ink_bright } else { p.faint },
+            if selected {
+                p.k.c.text_strong
+            } else {
+                p.faint()
+            },
         ))
         .child(
             label(
                 title,
-                11.5,
+                13.0,
                 if selected { 580.0 } else { 460.0 },
-                if selected { p.ink_bright } else { p.quiet },
+                if selected {
+                    p.k.c.text_strong
+                } else {
+                    p.muted()
+                },
             )
             .truncate()
             .grow(1.0),
         );
     if let Some(activity) = activity {
-        let variant = match activity {
-            AgentState::Done => BadgeVariant::Success,
-            AgentState::Attention | AgentState::Paused => BadgeVariant::Warning,
-            AgentState::Failed => BadgeVariant::Danger,
-            _ => BadgeVariant::Subtle,
+        let tone = match activity {
+            AgentState::Done => Tone::Success,
+            AgentState::Attention | AgentState::Paused => Tone::Warning,
+            AgentState::Failed => Tone::Danger,
+            _ => Tone::Muted,
         };
         header = header.child(
-            Badge::new(activity.label())
-                .variant(variant)
-                .non_live()
-                .build(k),
+            StatusPill::new(activity.label())
+                .tone(tone)
+                .dot(true)
+                .compact(true)
+                .build(p),
         );
     } else {
-        let dot = if running { p.green } else { p.quiet };
+        let dot = if running { p.success() } else { p.muted() };
         header = header.child(el().size(6.0, 6.0).radius(3.0).fill(dot).help(if running {
             "Running"
         } else {
@@ -822,7 +861,7 @@ fn pane(s: &State, p: &Palette, k: &Kit, id: &str) -> El {
         .group_opacity(if selected { 1.0 } else { 0.0 }, 1.0)
         .child(
             small_action(
-                k,
+                p,
                 if maximized {
                     &RESTORE_PANE
                 } else {
@@ -843,7 +882,7 @@ fn pane(s: &State, p: &Palette, k: &Kit, id: &str) -> El {
             )
             .key(format!("pane-maximize-{id}")),
         )
-        .child(small_action(k, &icons::CLOSE, "Close pane", move |s, _| {
+        .child(small_action(p, &icons::CLOSE, "Close pane", move |s, _| {
             s.close_pane(close_id.clone())
         }));
     header = header.hover_group().child(actions);
@@ -881,7 +920,7 @@ fn pane(s: &State, p: &Palette, k: &Kit, id: &str) -> El {
         {
             inner = inner
                 .grid_caret(col, row)
-                .grid_caret_color(p.accent)
+                .grid_caret_color(p.accent())
                 .ime_cursor()
                 .ime_option_as_alt_mode(rune::OptionAsAlt::Left)
                 .ime_purpose(rune::ImePurpose::Terminal);
@@ -966,7 +1005,7 @@ fn pane(s: &State, p: &Palette, k: &Kit, id: &str) -> El {
             pane_session_menu(s, &context_id, point, tx)
         });
     if let Some(error) = failure {
-        terminal = terminal.child(label(error, 11.0, 500.0, p.red).wrap());
+        terminal = terminal.child(label(error, 11.0, 500.0, p.danger()).wrap());
     }
     terminal = terminal.child(inner);
     let drop_id = id.to_owned();
@@ -1018,20 +1057,20 @@ fn paint_rows(
     s: &State,
     id: &str,
     frame: &Frame,
-    p: &Palette,
+    p: Paint,
     style: TextStyle,
     background: Color,
 ) -> Vec<Rc<GridRow>> {
     let mut all = s.painted.borrow_mut();
     let cache = all.entry(id.into()).or_insert_with(|| Painted {
         style,
-        dark: p.dark,
+        dark: p.dark(),
         background,
         rows: Vec::new(),
     });
-    if cache.style != style || cache.dark != p.dark || cache.background != background {
+    if cache.style != style || cache.dark != p.dark() || cache.background != background {
         cache.style = style;
-        cache.dark = p.dark;
+        cache.dark = p.dark();
         cache.background = background;
         cache.rows.clear();
     }
@@ -1075,7 +1114,7 @@ fn selection_columns(selection: &Selection, row: u16, cols: u16) -> Option<(u16,
 
 fn paint_row(
     cells: &[vt100::Cell],
-    p: &Palette,
+    p: Paint,
     style: TextStyle,
     selection: Option<(u16, u16)>,
     base_background: Color,
@@ -1090,7 +1129,7 @@ fn paint_row(
             }
         })
         .collect();
-    let mut line = GridRow::new(narrow, Vec::new(), style).color(p.ink);
+    let mut line = GridRow::new(narrow, Vec::new(), style).color(p.text());
     let mut shapes = None;
     let mut reading = String::new();
     let mut background: Option<(u16, u16, Color)> = None;
@@ -1103,13 +1142,13 @@ fn paint_row(
                 reading.push(' ');
             }
         }
-        let mut fg = ansi(cell.fgcolor(), p.ink, p.dark);
-        let mut bg = ansi(cell.bgcolor(), base_background, p.dark);
+        let mut fg = ansi(cell.fgcolor(), p.text(), p.dark());
+        let mut bg = ansi(cell.bgcolor(), base_background, p.dark());
         if cell.inverse() {
             std::mem::swap(&mut fg, &mut bg);
         }
         if selection.is_some_and(|(start, end)| (start..end).contains(&col)) {
-            bg = if p.dark {
+            bg = if p.dark() {
                 Color::srgb(0x264f78)
             } else {
                 Color::srgb(0xdce6fd)
@@ -1255,10 +1294,9 @@ mod pane_action_tests {
         }
     }
 
-    fn view(s: &State, _: &mut rune::Cx<State>) -> El {
-        let palette = Palette::new(true);
-        let kit = palette.kit();
-        pane(s, &palette, &kit, "shell")
+    fn view(s: &State, cx: &mut rune::Cx<State>) -> El {
+        let p = Paint::from_cx(cx, Some(true), DensityProfile::Workspace);
+        pane(s, p, "shell")
     }
 
     fn appearance(rt: &Runtime<State>, key: &str) -> (Option<Color>, Option<Color>) {

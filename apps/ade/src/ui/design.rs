@@ -1,11 +1,22 @@
 use super::*;
-use rune_kit::{
-    Badge, BadgeVariant, ControlSize, Divider, IconButton, IconButtonVariant, Keybind,
-    KeybindVariant, StateColors, TextInput,
-};
+use anomaly_rune_ui::{Button, ButtonSize, ButtonTone, StatusPill, Tone, surface};
+use rune_kit::{ControlSize, Divider, IconButton, IconButtonVariant, TextInput};
 
-/// Single unified titlebar/tabbar band height matching Orca's compact desktop chrome.
-pub(super) const CHROME_HEIGHT: f32 = 38.0;
+static FONTS: &[&[u8]] = &[
+    rune_theme_opencode::FONTS[0],
+    rune_theme_opencode::FONTS[1],
+    rune_theme_opencode::FONTS[2],
+    include_bytes!("../../fonts/JetBrainsMono-Regular.woff2"),
+    include_bytes!("../../fonts/JetBrainsMono-SemiBold.woff2"),
+];
+
+pub(super) fn fonts() -> &'static [&'static [u8]] {
+    FONTS
+}
+
+pub(super) fn families() -> (&'static str, &'static str) {
+    rune_theme_opencode::FAMILIES
+}
 
 pub(super) static PIN: rune::Icon = rune::Icon {
     name: "orbit-pin",
@@ -28,232 +39,21 @@ pub(super) static ORBIT_MARK: rune::Icon = rune::Icon {
     body: r#"<path d="M 96.841 55.200 A 34.0 34.0 0 1 1 72.800 31.159" fill="none" stroke="currentColor" stroke-width="10.5" stroke-linecap="round"/><circle cx="64" cy="64" r="11.5" fill="currentColor"/><circle cx="88.04" cy="39.96" r="7.2" fill="currentColor"/>"#,
 };
 
-/// Orbit brand tile (`logo.svg` background + mark) for empty states.
-/// Uses the shared logo colors so it looks the same in dark and light themes.
-pub(super) fn brand_logo(size: f32) -> El {
-    el().size(size, size)
+/// Orbit brand tile (`logo.svg` background + mark) for empty states and About.
+pub(super) fn brand_logo(p: Paint, size: f32) -> El {
+    el().key("orbit-mark")
+        .size(size, size)
         .radius(size * (24.0 / 128.0))
+        .continuous_corners()
         .fill(Color::srgb(0x0A0A0C))
+        .border_gradient(
+            p.hair.max(0.5),
+            Color::WHITE.alpha(0.24),
+            Color::BLACK.alpha(0.2),
+        )
         .center()
-        .child(rune::icon(&ORBIT_MARK, size).color(Color::WHITE))
-}
-
-pub(super) struct Palette {
-    pub dark: bool,
-    pub canvas: Color,
-    pub surface: Color,
-    pub elevated: Color,
-    pub input_bg: Color,
-    pub selected: Color,
-    pub nav_active: Color,
-    pub hover: Color,
-    pub rule: Color,
-    pub rule_subtle: Color,
-    pub ink: Color,
-    pub ink_bright: Color,
-    pub quiet: Color,
-    pub faint: Color,
-    pub accent: Color,
-    pub accent_solid: Color,
-    pub green: Color,
-    pub amber: Color,
-    pub red: Color,
-}
-
-impl Palette {
-    /// VS Code Dark Modern and Orbit Light workspace colors.
-    pub fn new(dark: bool) -> Self {
-        let [
-            canvas,
-            surface,
-            elevated,
-            input_bg,
-            selected,
-            nav_active,
-            hover,
-            rule,
-            ink,
-            ink_bright,
-            quiet,
-            faint,
-            accent,
-            accent_solid,
-            green,
-            amber,
-            red,
-        ] = if dark {
-            [
-                0x1f1f1f, // --color-canvas (VS Code Dark Modern editor/terminal)
-                0x181818, // --color-surface (sidebar / titlebar / statusbar)
-                0x252526, // --context-bg (dialogs / popovers / menus)
-                0x212121, // --search-bg (recessed search field)
-                0x2d2d2d, // --selected
-                0x343434, // --sidebar-nav-active-bg
-                0x252525, // --sidebar-nav-hover-bg
-                0x2b2b2b, // --color-border
-                0xcccccc, // --color-foreground
-                0xe5e5e5, // bright active text / terminal foreground
-                0x9d9d9d, // --color-muted
-                0x6e6e6e, // subtle dim icons / timestamps
-                0x4ea4f5, // readable accent ink/icon on #1f1f1f
-                0x0078d4, // --color-accent (VS Code Dark Modern solid blue)
-                0x23d18b, // --color-success
-                0xcca700, // --color-warning
-                0xf14c4c, // --color-danger
-            ]
-        } else {
-            [
-                0xffffff, // --color-canvas
-                0xf8f8f9, // --color-surface
-                0xf2f4f8, // --context-bg
-                0xececef, // --search-bg
-                0xe7e8eb, // --selected
-                0xe7e8eb, // --sidebar-nav-active-bg
-                0xeceef1, // --sidebar-nav-hover-bg
-                0xe2e4e8, // --color-border
-                0x212328, // --color-foreground
-                0x111318, // bright active text
-                0x676b74, // --color-muted
-                0x858a94, // subtle dim icons / timestamps
-                0x265ad9, // --color-accent
-                0x265ad9, // --color-accent
-                0x19896c, // --color-success
-                0x9b5817, // --color-warning
-                0xae3434, // --color-danger
-            ]
-        }
-        .map(Color::srgb);
-        let rule_subtle = rule.alpha(if dark { 0.65 } else { 0.72 });
-        Self {
-            dark,
-            canvas,
-            surface,
-            elevated,
-            input_bg,
-            selected,
-            nav_active,
-            hover,
-            rule,
-            rule_subtle,
-            ink,
-            ink_bright,
-            quiet,
-            faint,
-            accent,
-            accent_solid,
-            green,
-            amber,
-            red,
-        }
-    }
-
-    pub fn kit(&self) -> Kit {
-        let mut kit = Kit::neutral(self.dark);
-        let dark = self.dark;
-        let state = |fg: Color| StateColors {
-            bg: fg.alpha(if dark { 0.14 } else { 0.10 }),
-            fg,
-            border: fg.alpha(if dark { 0.34 } else { 0.28 }),
-            icon: fg,
-        };
-        let c = &mut kit.c;
-        c.page = self.canvas;
-        c.bg_base = self.canvas;
-        c.bg_deep = self.surface;
-        c.layer_01 = self.surface;
-        c.layer_02 = self.input_bg;
-        c.layer_03 = self.hover;
-        c.layer_04 = self.nav_active;
-
-        c.surface_base = self.canvas;
-        c.surface_weak = self.input_bg;
-        c.surface_hover = self.hover;
-        c.surface_raised = self.elevated;
-        c.surface_raised_base = self.elevated;
-        c.surface_raised_hover = self.selected;
-        c.surface_float = self.elevated;
-        c.surface_disabled = self.surface;
-
-        c.bg_button_neutral = self.elevated;
-        c.bg_contrast = self.accent_solid;
-        c.bg_icon_button_contrast = self.accent_solid;
-        c.bg_accent = self.accent_solid;
-        c.submit_fg = Color::WHITE;
-        c.submit_icon = Color::WHITE;
-        c.submit_hover = Color::WHITE.alpha(0.10);
-        c.submit_highlight = Color::WHITE.alpha(0.18);
-        c.contrast_hover = Color::WHITE.alpha(0.10);
-        c.contrast_pressed = Color::WHITE.alpha(0.18);
-        c.text_contrast = Color::WHITE;
-        c.icon_contrast = Color::WHITE;
-        c.text_invert_strong = Color::WHITE;
-        c.std_icon_invert = Color::WHITE;
-
-        c.text_base = self.ink;
-        c.text_strong = self.ink_bright;
-        c.std_text = self.ink;
-        c.text_muted = self.quiet;
-        c.text_weak = self.quiet;
-        c.text_faint = self.faint;
-        c.text_accent = self.accent;
-
-        c.icon_base = self.ink;
-        c.std_icon_strong = self.ink_bright;
-        c.icon_muted = self.quiet;
-        c.std_icon = self.quiet;
-        c.icon_faint = self.faint;
-        c.icon_weaker = self.faint;
-        c.icon_accent = self.accent;
-
-        c.border_muted = self.rule;
-        c.border_base = self.rule;
-        c.border_weak = self.rule_subtle;
-        c.border_strong = if dark {
-            Color::srgb(0x3c3c3c)
-        } else {
-            Color::srgb(0xcbd0d8)
-        };
-        c.border_hover = if dark {
-            Color::srgb(0x4a4a4a)
-        } else {
-            Color::srgb(0xb4bac4)
-        };
-        c.border_active = self.accent_solid;
-        c.border_focus = self.accent_solid;
-        c.border_disabled = self.rule_subtle;
-        c.std_border = self.rule;
-
-        c.hover = if dark {
-            Color::WHITE.alpha(0.06)
-        } else {
-            Color::BLACK.alpha(0.04)
-        };
-        c.pressed = if dark {
-            Color::WHITE.alpha(0.11)
-        } else {
-            Color::BLACK.alpha(0.08)
-        };
-        c.scrim = if dark {
-            Color::srgba(0x00000088)
-        } else {
-            Color::srgba(0x161f2e52)
-        };
-
-        c.success = state(self.green);
-        c.warning = state(self.amber);
-        c.danger = state(self.red);
-        c.info = state(self.accent);
-        kit
-    }
-}
-
-pub(super) fn icon_button(
-    k: &Kit,
-    glyph: &'static rune::Icon,
-    name: &str,
-    action: impl Fn(&mut State, &mut Tx) + 'static,
-) -> El {
-    icon_control(glyph, name).on_press(action).build(k)
+        .child(rune::icon(&ORBIT_MARK, size * 0.78).color(Color::WHITE))
+        .a11y_hidden()
 }
 
 pub(super) fn icon_control(glyph: &'static rune::Icon, name: &str) -> IconButton {
@@ -261,12 +61,21 @@ pub(super) fn icon_control(glyph: &'static rune::Icon, name: &str) -> IconButton
         .label(name)
         .help(name)
         .variant(IconButtonVariant::GhostMuted)
-        .control_size(ControlSize::Small)
+        .control_size(ControlSize::Regular)
         .press_on_return(true)
 }
 
+pub(super) fn icon_button(
+    p: Paint,
+    glyph: &'static rune::Icon,
+    name: &str,
+    action: impl Fn(&mut State, &mut Tx) + 'static,
+) -> El {
+    icon_control(glyph, name).on_press(action).build(p.k)
+}
+
 pub(super) fn small_action(
-    k: &Kit,
+    p: Paint,
     glyph: &'static rune::Icon,
     name: &str,
     action: impl Fn(&mut State, &mut Tx) + 'static,
@@ -274,36 +83,49 @@ pub(super) fn small_action(
     icon_control(glyph, name)
         .side(24.0)
         .on_press(action)
-        .build(k)
+        .build(p.k)
+}
+
+pub(super) fn button(
+    p: Paint,
+    name: impl Into<String>,
+    action: impl Fn(&mut State, &mut Tx) + 'static,
+) -> El {
+    shared_button(p, name, ButtonTone::Ghost, ButtonSize::Regular, action)
 }
 
 pub(super) fn outline_button(
-    k: &Kit,
+    p: Paint,
     name: impl Into<String>,
     action: impl Fn(&mut State, &mut Tx) + 'static,
 ) -> El {
-    Button::new(name)
-        .variant(ButtonVariant::Outline)
-        .control_size(ControlSize::Small)
-        .on_press(action)
-        .press_on_return(true)
-        .build(k)
+    shared_button(p, name, ButtonTone::Neutral, ButtonSize::Regular, action)
 }
 
-pub(super) fn danger_button(
-    k: &Kit,
+pub(super) fn primary(
+    p: Paint,
     name: impl Into<String>,
     action: impl Fn(&mut State, &mut Tx) + 'static,
 ) -> El {
+    shared_button(p, name, ButtonTone::Primary, ButtonSize::Regular, action)
+}
+
+pub(super) fn shared_button(
+    p: Paint,
+    name: impl Into<String>,
+    tone: ButtonTone,
+    size: ButtonSize,
+    action: impl Fn(&mut State, &mut Tx) + 'static,
+) -> El {
     Button::new(name)
-        .variant(ButtonVariant::Danger)
+        .tone(tone)
+        .size(size)
         .on_press(action)
-        .press_on_return(true)
-        .build(k)
+        .build(p)
 }
 
 pub(super) fn search_field(
-    k: &Kit,
+    p: Paint,
     name: &str,
     edit: &TextEdit,
     access: impl for<'a> Fn(&'a mut State) -> &'a mut TextEdit + 'static,
@@ -312,21 +134,21 @@ pub(super) fn search_field(
         .label(name)
         .placeholder(name)
         .width(None)
-        .leading(rune::icon(&icons::MAGNIFYING_GLASS, 13.5).color(k.c.icon_faint))
+        .leading(rune::icon(p.k.glyph.search, 14.0).color(p.k.c.icon_faint))
         .on_edit(access)
-        .build(k)
+        .build(p.k)
 }
 
-pub(super) fn badge(k: &Kit, text: impl Into<String>, variant: BadgeVariant) -> El {
-    Badge::new(text).variant(variant).non_live().build(k)
+pub(super) fn pill(p: Paint, text: impl Into<String>, tone: Tone) -> El {
+    StatusPill::new(text).tone(tone).build(p)
 }
 
-pub(super) fn divider_h(k: &Kit) -> El {
-    Divider::horizontal().build(k)
+pub(super) fn divider_h(p: Paint) -> El {
+    Divider::horizontal().build(p.k)
 }
 
-pub(super) fn divider_v(k: &Kit) -> El {
-    Divider::vertical().build(k).h(14.0).mx(3.0)
+pub(super) fn divider_v(p: Paint) -> El {
+    Divider::vertical().build(p.k).h(14.0).mx(3.0)
 }
 
 pub(super) fn mark(icon: &'static rune::Icon, ink: Color) -> El {
@@ -346,27 +168,164 @@ pub(super) fn provider_glyph(name: &str) -> &'static rune::Icon {
     .unwrap_or(&icons::TERMINAL)
 }
 
-/// Converts an Orbit shortcut chord like `"Mod+Shift+D"` into Rune `Keybind` keycaps.
-pub(super) fn keycaps(k: &Kit, chord: &str, variant: KeybindVariant) -> El {
-    let tokens: Vec<String> = chord
+/// Orbit shortcut chords are stored as `"Mod+Shift+D"` in SQLite. Rune's `Chord` parser and the
+/// shared keycaps accept the same spec; this normalises the stored spelling.
+pub(super) fn shortcut_chord_spec(chord: &str) -> String {
+    chord
         .split('+')
         .filter(|part| !part.is_empty())
-        .map(|part| match part {
-            "Mod" => "⌘".into(),
-            "Ctrl" => "⌃".into(),
-            "Alt" => "⌥".into(),
-            "Shift" => "⇧".into(),
-            "Enter" => "↵".into(),
-            "Escape" => "Esc".into(),
-            "ArrowLeft" => "←".into(),
-            "ArrowRight" => "→".into(),
-            "ArrowUp" => "↑".into(),
-            "ArrowDown" => "↓".into(),
-            "Backspace" => "⌫".into(),
-            other => other.to_owned(),
+        .map(|part| match part.trim() {
+            "Mod" => "mod",
+            "Ctrl" => "ctrl",
+            "Alt" => "alt",
+            "Shift" => "shift",
+            "Enter" => "enter",
+            "Tab" => "tab",
+            "Escape" => "escape",
+            "Backspace" => "backspace",
+            "ArrowLeft" => "left",
+            "ArrowRight" => "right",
+            "ArrowUp" => "up",
+            "ArrowDown" => "down",
+            "PageUp" => "pageup",
+            "PageDown" => "pagedown",
+            "=" => "equal",
+            "-" => "minus",
+            "[" => "bracketleft",
+            "]" => "bracketright",
+            "," => "comma",
+            "/" => "slash",
+            "Space" => "space",
+            other => other,
         })
-        .collect();
-    Keybind::new(&tokens).variant(variant).build(k)
+        .collect::<Vec<_>>()
+        .join("+")
+}
+
+pub(super) fn parse_chord(spec: &str) -> Option<rune::Chord> {
+    shortcut_chord_spec(spec).parse().ok()
+}
+
+pub(super) fn parse_shortcut(spec: &str) -> Option<rune::Shortcut> {
+    shortcut_chord_spec(spec).parse().ok()
+}
+
+/// Serialises a Rune `Shortcut` back to Orbit's stored `"Mod+Shift+D"` chord spelling.
+pub(super) fn orbit_shortcut_string(shortcut: &rune::Shortcut) -> String {
+    let mac = cfg!(target_os = "macos");
+    let mut primary = Vec::new();
+    let mut modifiers = Vec::new();
+    let mut key = Vec::new();
+    for part in shortcut.to_string().split('+') {
+        match (part, mac) {
+            ("super", true) | ("ctrl", false) => primary.push("Mod".to_owned()),
+            ("ctrl", true) | ("super", false) => modifiers.push("Ctrl".to_owned()),
+            ("alt", _) => modifiers.push("Alt".to_owned()),
+            ("shift", _) => modifiers.push("Shift".to_owned()),
+            _ => key.push(orbit_key_label(part)),
+        }
+    }
+    primary
+        .into_iter()
+        .chain(modifiers)
+        .chain(key)
+        .collect::<Vec<_>>()
+        .join("+")
+}
+
+fn orbit_key_label(key: &str) -> String {
+    match key {
+        "enter" => "Enter".to_owned(),
+        "tab" => "Tab".to_owned(),
+        "escape" => "Escape".to_owned(),
+        "backspace" => "Backspace".to_owned(),
+        "left" => "ArrowLeft".to_owned(),
+        "right" => "ArrowRight".to_owned(),
+        "up" => "ArrowUp".to_owned(),
+        "down" => "ArrowDown".to_owned(),
+        "pageup" => "PageUp".to_owned(),
+        "pagedown" => "PageDown".to_owned(),
+        "equal" => "=".to_owned(),
+        "minus" => "-".to_owned(),
+        "bracketleft" => "[".to_owned(),
+        "bracketright" => "]".to_owned(),
+        "comma" => ",".to_owned(),
+        "slash" => "/".to_owned(),
+        "space" => "Space".to_owned(),
+        other if other.len() == 1 => other.to_ascii_uppercase(),
+        other => other.to_owned(),
+    }
+}
+
+/// Legacy Orbit chord spelling -> display keycaps (for simple status hints).
+pub(super) fn chord_legends(chord: &str) -> Vec<String> {
+    parse_shortcut(chord)
+        .map(|shortcut| shortcut.keycaps())
+        .unwrap_or_else(|| {
+            chord
+                .split('+')
+                .filter(|part| !part.is_empty())
+                .map(|part| match part {
+                    "Mod" => "⌘".into(),
+                    "Ctrl" => "⌃".into(),
+                    "Alt" => "⌥".into(),
+                    "Shift" => "⇧".into(),
+                    "Enter" => "↵".into(),
+                    "Escape" => "Esc".into(),
+                    "ArrowLeft" => "←".into(),
+                    "ArrowRight" => "→".into(),
+                    "ArrowUp" => "↑".into(),
+                    "ArrowDown" => "↓".into(),
+                    "Backspace" => "⌫".into(),
+                    other => other.to_owned(),
+                })
+                .collect()
+        })
+}
+
+/// Miniature keycaps for a toolbar hint or empty state.
+pub(super) fn keycaps(p: Paint, chord: &str) -> El {
+    surface::mini_caps(p, "keys", &chord_legends(chord), 18.0)
 }
 
 pub(super) use rune_theme_opencode::icons;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn default_orbit_shortcuts_parse_with_native_rune_primitives() {
+        for (action, chord) in crate::domain::SHORTCUTS {
+            assert!(
+                parse_chord(chord).is_some(),
+                "{action}: {chord:?} did not parse as a Rune Chord"
+            );
+            let shortcut = parse_shortcut(chord)
+                .unwrap_or_else(|| panic!("{action}: {chord:?} did not parse as a Rune Shortcut"));
+            let round_trip = orbit_shortcut_string(&shortcut);
+            assert_eq!(
+                parse_shortcut(&round_trip).as_ref(),
+                Some(&shortcut),
+                "{action}: {chord:?} serialised as {round_trip:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn shifted_symbol_shortcuts_round_trip_as_orbit_spellings() {
+        for (orbit, canonical) in [
+            ("Mod+Shift+]", "Mod+Shift+]"),
+            ("Mod+Shift+[", "Mod+Shift+["),
+            ("Mod+=", "Mod+="),
+            ("Mod+-", "Mod+-"),
+            ("Mod+Shift+D", "Mod+Shift+D"),
+            ("Mod+Alt+ArrowLeft", "Mod+Alt+ArrowLeft"),
+            ("Ctrl+Tab", "Ctrl+Tab"),
+        ] {
+            let shortcut = parse_shortcut(orbit).expect(orbit);
+            assert_eq!(orbit_shortcut_string(&shortcut), canonical);
+            assert_eq!(parse_shortcut(canonical).as_ref(), Some(&shortcut));
+        }
+    }
+}

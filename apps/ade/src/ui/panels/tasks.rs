@@ -1,16 +1,17 @@
 use super::sidebar::session_row;
 use super::*;
 use crate::domain::{Session, Task, Workflow};
-use design::{badge, divider_h, icon_button, icons, outline_button, search_field, small_action};
-use rune_kit::{
-    Badge, BadgeVariant, Callout, Checkbox, Collapsible, ControlSize, Markdown, SegmentedControl,
+use anomaly_rune_ui::{
+    Button, ButtonSize, ButtonTone, Callout, EmptyState, Segmented, StatusPill, Tone,
 };
+use design::{divider_h, icon_button, icons, outline_button, search_field, small_action};
+use rune_kit::{Checkbox, Collapsible, Markdown};
 use uuid::Uuid;
 
 #[derive(Clone)]
 struct TaskDrag(String);
 
-pub(in crate::ui) fn tasks(s: &State, p: &Palette, k: &Kit, compact: bool) -> El {
+pub(in crate::ui) fn tasks(s: &State, p: Paint, compact: bool) -> El {
     let scope = s.scope.as_ref();
     let project = scope.and_then(|scope| {
         s.data
@@ -21,71 +22,64 @@ pub(in crate::ui) fn tasks(s: &State, p: &Palette, k: &Kit, compact: bool) -> El
     let has_filter = !s.task_filter.is_empty() || !s.task_priority.is_empty();
     let mut bar = row()
         .key("tasks-toolbar")
-        .h(48.0)
-        .gap(8.0)
+        .h(p.m.row_h)
+        .gap(if compact { 4.0 } else { p.m.label_gap })
         .w_full()
         .center_y()
-        .px(16.0)
-        .fill(p.canvas)
-        .border_sides([0.0, 0.0, 1.0, 0.0], p.rule)
-        .child(
+        .px(if compact { 8.0 } else { p.m.row_px })
+        .fill(p.k.c.bg_base)
+        .border_sides([0.0, 0.0, 1.0, 0.0], p.k.c.border_muted)
+        .child(if compact {
+            design::icon_control(&icons::FOLDER, "Choose project")
+                .side(24.0)
+                .pressed(project.is_some())
+                .help(project.map_or("Choose project", |project| project.name.as_str()))
+                .on_press(choose_project)
+                .build(p.k)
+                .key("task-project")
+        } else {
             Button::new(project.map_or("Choose project", |project| project.name.as_str()))
                 .icon(&icons::FOLDER)
-                .variant(ButtonVariant::Outline)
-                .control_size(ControlSize::Small)
-                .on_press(|s: &mut State, tx: &mut Tx| {
-                    let choices = s
-                        .data
-                        .projects
-                        .iter()
-                        .filter(|p| !p.archived)
-                        .map(|p| (p.id.clone(), p.name.clone()))
-                        .collect();
-                    let current = s
-                        .scope
-                        .as_ref()
-                        .map(|s| s.project.clone())
-                        .unwrap_or_default();
-                    dialogs::picker(s, tx, "task-project", &current, choices, |s, id, _| {
-                        s.select(Scope {
-                            project: id,
-                            worktree: None,
-                        })
-                    });
-                })
-                .build(k)
-                .key("task-project"),
-        )
+                .tone(ButtonTone::Neutral)
+                .size(ButtonSize::Regular)
+                .on_press(choose_project)
+                .build(p)
+                .key("task-project")
+        })
         .child(el().grow(1.0))
         // Keep filter and search grouped immediately left of List/Board per DESIGN_SYSTEM.md.
         .child(
             design::icon_control(&icons::SLIDERS, "Filter tasks")
                 .pressed(has_filter)
                 .on_press(task_filters)
-                .build(k)
+                .build(p.k)
                 .key("task-filters"),
         )
         .child(if compact {
-            icon_button(k, &icons::MAGNIFYING_GLASS, "Search tasks", |s, _| {
+            icon_button(p, &icons::MAGNIFYING_GLASS, "Search tasks", |s, _| {
                 s.dialog = Some(Dialog::new(
                     Form::SearchTasks,
                     &[s.task_search.text.as_str()],
                 ))
             })
         } else {
-            search_field(k, "Search tasks", &s.task_search, |s| &mut s.task_search)
-                .w(190.0)
+            search_field(p, "Search tasks", &s.task_search, |s| &mut s.task_search)
+                .w(220.0)
                 .shrink()
         })
         .child(
-            SegmentedControl::new(&["List", "Board"], Some(usize::from(s.task_board)))
-                .label("Task layout")
-                .on_pick(|s: &mut State, index, _| s.task_board = index == 1)
-                .build(k),
+            Segmented::new(
+                "task-layout",
+                &["List", "Board"],
+                Some(usize::from(s.task_board)),
+            )
+            .label("Task layout")
+            .on_pick(|s: &mut State, index, _| s.task_board = index == 1)
+            .build(p),
         )
         .child(
             icon_button(
-                k,
+                p,
                 &icons::SETTINGS_GEAR,
                 "Manage task states",
                 workflow_menu,
@@ -94,15 +88,22 @@ pub(in crate::ui) fn tasks(s: &State, p: &Palette, k: &Kit, compact: bool) -> El
         );
     if let Some(project) = project {
         let id = project.id.clone();
-        bar = bar.child(
+        bar = bar.child(if compact {
+            design::icon_control(&icons::PLUS, "New task")
+                .side(24.0)
+                .variant(rune_kit::IconButtonVariant::Submit)
+                .on_press(move |s: &mut State, _: &mut Tx| new_task(s, &id))
+                .build(p.k)
+                .key("new-task")
+        } else {
             Button::new("New task")
                 .icon(&icons::PLUS)
-                .variant(ButtonVariant::Submit)
-                .control_size(ControlSize::Small)
+                .tone(ButtonTone::Primary)
+                .size(ButtonSize::Regular)
                 .on_press(move |s: &mut State| new_task(s, &id))
-                .build(k)
-                .key("new-task"),
-        );
+                .build(p)
+                .key("new-task")
+        });
     }
     let query = s.task_search.text.trim().to_lowercase();
     let matching: Vec<_> = s
@@ -126,19 +127,18 @@ pub(in crate::ui) fn tasks(s: &State, p: &Palette, k: &Kit, compact: bool) -> El
         })
         .collect();
     let items = if s.task_board {
-        let mut board = row().gap(10.0).padding(14.0).h_full();
+        let mut board = row().gap(12.0).padding(16.0).h_full();
         for workflow in s
             .data
             .workflows
             .iter()
             .filter(|state| s.task_filter.is_empty() || state.name == s.task_filter)
         {
-            let mut cards = col().gap(8.0).min_h(0.0).w(224.0);
+            let mut cards = col().gap(10.0).min_h(0.0).w(244.0);
             for task in matching.iter().filter(|task| task.status == workflow.name) {
                 cards = cards.child(task_card(
                     task,
                     p,
-                    k,
                     true,
                     s.current_task.as_ref() == Some(&task.id),
                 ));
@@ -155,13 +155,13 @@ pub(in crate::ui) fn tasks(s: &State, p: &Palette, k: &Kit, compact: bool) -> El
                             Ok(())
                         });
                     })
-                    .w(244.0)
+                    .w(268.0)
                     .h_full()
-                    .gap(10.0)
-                    .padding(10.0)
-                    .radius(10.0)
-                    .fill(p.surface)
-                    .border(1.0, p.rule)
+                    .gap(12.0)
+                    .padding(12.0)
+                    .radius(p.m.radii.xl)
+                    .fill(p.k.c.layer_01)
+                    .border(1.0, p.k.c.border_muted)
                     .child(workflow_heading(workflow, p))
                     .child(scroll("board-items", cards)),
             );
@@ -173,7 +173,7 @@ pub(in crate::ui) fn tasks(s: &State, p: &Palette, k: &Kit, compact: bool) -> El
             .scroll_x()
             .child(board)
     } else {
-        let mut list = col().w_full().px(20.0).py(12.0).gap(2.0);
+        let mut list = col().w_full().px(p.m.row_px).py(14.0).gap(4.0);
         for workflow in &s.data.workflows {
             let group: Vec<_> = matching
                 .iter()
@@ -182,12 +182,11 @@ pub(in crate::ui) fn tasks(s: &State, p: &Palette, k: &Kit, compact: bool) -> El
             if group.is_empty() {
                 continue;
             }
-            list = list.child(workflow_heading(workflow, p).pt(14.0).pb(6.0));
+            list = list.child(workflow_heading(workflow, p).pt(16.0).pb(8.0));
             for task in group {
                 list = list.child(task_card(
                     task,
                     p,
-                    k,
                     false,
                     s.current_task.as_ref() == Some(&task.id),
                 ));
@@ -195,29 +194,17 @@ pub(in crate::ui) fn tasks(s: &State, p: &Palette, k: &Kit, compact: bool) -> El
         }
         if matching.is_empty() {
             list = list.child(
-                col()
-                    .w_full()
-                    .py(64.0)
-                    .items_center()
-                    .gap(8.0)
-                    .child(
-                        el().size(40.0, 40.0)
-                            .radius(10.0)
-                            .fill(p.surface)
-                            .border(1.0, p.rule)
-                            .center()
-                            .child(rune::icon(&icons::CHECKLIST, 20.0).color(p.quiet)),
-                    )
-                    .child(label(
-                        if project.is_some() {
-                            "No matching tasks"
-                        } else {
-                            "Select a project to view its tasks"
-                        },
-                        14.0,
-                        550.0,
-                        p.quiet,
-                    )),
+                EmptyState::new(
+                    "tasks-empty",
+                    &icons::CHECKLIST,
+                    if project.is_some() {
+                        "No matching tasks"
+                    } else {
+                        "Select a project to view its tasks"
+                    },
+                )
+                .description("Create a task or adjust your filters and search.")
+                .build(p),
             );
         }
         scroll("task-list", list)
@@ -237,9 +224,9 @@ pub(in crate::ui) fn tasks(s: &State, p: &Palette, k: &Kit, compact: bool) -> El
                 .grow(1.0)
                 .min_h(0.0)
                 .w_full()
-                .child(task_detail(s, task, p, k).w_full().max_w_frac(1.0))
+                .child(task_detail(s, task, p).w_full().max_w_frac(1.0))
         } else {
-            body.child(task_detail(s, task, p, k))
+            body.child(task_detail(s, task, p))
         };
     }
     col()
@@ -249,6 +236,27 @@ pub(in crate::ui) fn tasks(s: &State, p: &Palette, k: &Kit, compact: bool) -> El
         .w_full()
         .child(bar)
         .child(body)
+}
+
+fn choose_project(s: &mut State, tx: &mut Tx) {
+    let choices = s
+        .data
+        .projects
+        .iter()
+        .filter(|project| !project.archived)
+        .map(|project| (project.id.clone(), project.name.clone()))
+        .collect();
+    let current = s
+        .scope
+        .as_ref()
+        .map(|scope| scope.project.clone())
+        .unwrap_or_default();
+    dialogs::picker(s, tx, "task-project", &current, choices, |s, id, _| {
+        s.select(Scope {
+            project: id,
+            worktree: None,
+        })
+    });
 }
 
 fn task_filters(s: &mut State, tx: &mut Tx) {
@@ -331,52 +339,52 @@ fn workflow_menu(s: &mut State, tx: &mut Tx) {
     });
 }
 
-fn workflow_color(workflow: &Workflow, p: &Palette) -> Color {
+fn workflow_color(workflow: &Workflow, p: Paint) -> Color {
     workflow
         .color
         .strip_prefix('#')
         .filter(|value| value.len() == 6)
         .and_then(|value| u32::from_str_radix(value, 16).ok())
-        .map_or(p.accent, Color::srgb)
+        .map_or(p.accent(), Color::srgb)
 }
 
-fn workflow_heading(workflow: &Workflow, p: &Palette) -> El {
+fn workflow_heading(workflow: &Workflow, p: Paint) -> El {
     let ink = workflow_color(workflow, p);
     row()
         .center_y()
         .gap(7.0)
         .px(4.0)
-        .child(label(&workflow.symbol, 13.0, 600.0, ink).a11y_hidden())
-        .child(label(&workflow.name, 12.0, 650.0, p.ink).truncate())
+        .child(label(&workflow.symbol, 14.0, 600.0, ink).a11y_hidden())
+        .child(label(&workflow.name, 13.0, 650.0, p.text()).truncate())
 }
 
-fn priority_color(priority: &str, p: &Palette) -> Color {
+fn priority_color(priority: &str, p: Paint) -> Color {
     match priority {
-        "Urgent" => p.red,
-        "High" => p.amber,
-        "Medium" => p.quiet,
-        _ => p.faint,
+        "Urgent" => p.danger(),
+        "High" => p.warning(),
+        "Medium" => p.muted(),
+        _ => p.faint(),
     }
 }
 
-fn task_card(task: &Task, p: &Palette, k: &Kit, board: bool, selected: bool) -> El {
+fn task_card(task: &Task, p: Paint, board: bool, selected: bool) -> El {
     let id = task.id.clone();
     let mut action = if board {
-        col().gap(7.0).padding(11.0).border(
+        col().gap(8.0).padding(14.0).border(
             1.0,
             if selected {
-                p.accent.alpha(0.65)
+                p.accent().alpha(0.65)
             } else {
-                p.rule
+                p.k.c.border_muted
             },
         )
     } else {
         row()
             .gap(10.0)
-            .px(10.0)
-            .h(40.0)
+            .px(12.0)
+            .h(p.m.row_h)
             .center_y()
-            .border_sides([0.0, 0.0, 1.0, 0.0], p.rule_subtle)
+            .border_sides([0.0, 0.0, 1.0, 0.0], p.k.c.border_weak)
     };
     if board {
         action = action.drag_payload(TaskDrag(id.clone()));
@@ -384,37 +392,46 @@ fn task_card(task: &Task, p: &Palette, k: &Kit, board: bool, selected: bool) -> 
     action = action
         .key(format!("task-{id}"))
         .w_full()
-        .radius(if board { 8.0 } else { 6.0 })
+        .radius(if board { p.m.radii.lg } else { p.m.radii.md })
         .role("button")
         .focusable(true)
-        .hover_fill(if selected { p.selected } else { p.hover })
+        .hover_fill(if selected {
+            p.k.c.layer_03
+        } else {
+            p.k.c.hover
+        })
         .fill(if selected {
-            p.selected
+            p.k.c.layer_03
         } else if board {
-            p.elevated
+            p.k.c.layer_01
         } else {
             Color::TRANSPARENT
         })
         .on_press(move |s: &mut State, _: &mut Tx| select_task(s, id.clone()));
 
-    let id_text = label(&task.id, 11.0, 500.0, p.faint)
-        .font(rune::TextStyle::new(11.0, 500.0).mono())
+    let id_text = label(&task.id, 12.0, 500.0, p.faint())
+        .font(rune::TextStyle::new(12.0, 500.0).mono())
         .shrink();
-    let title = label(&task.title, 13.0, 560.0, p.ink);
+    let title = label(&task.title, 14.0, 560.0, p.text());
     if board {
         let mut meta = row().center_y().gap(6.0).w_full();
         if task.blocked {
-            meta = meta.child(badge(k, "Blocked", BadgeVariant::Danger));
+            meta = meta.child(
+                StatusPill::new("Blocked")
+                    .tone(Tone::Danger)
+                    .dot(true)
+                    .build(p),
+            );
         } else {
             meta = meta.child(label(
                 &task.priority,
-                11.0,
+                12.0,
                 520.0,
                 priority_color(&task.priority, p),
             ));
         }
         if !task.label.is_empty() {
-            meta = meta.child(badge(k, &task.label, BadgeVariant::Subtle));
+            meta = meta.child(design::pill(p, &task.label, Tone::Neutral));
         }
         action.child(id_text).child(title.wrap()).child(meta)
     } else {
@@ -422,25 +439,30 @@ fn task_card(task: &Task, p: &Palette, k: &Kit, board: bool, selected: bool) -> 
             .child(id_text.w(58.0))
             .child(title.grow(1.0).truncate());
         if !task.label.is_empty() {
-            action = action.child(badge(k, &task.label, BadgeVariant::Subtle));
+            action = action.child(design::pill(p, &task.label, Tone::Neutral));
         }
         if task.blocked {
-            action = action.child(badge(k, "Blocked", BadgeVariant::Danger));
+            action = action.child(
+                StatusPill::new("Blocked")
+                    .tone(Tone::Danger)
+                    .dot(true)
+                    .build(p),
+            );
         } else {
             action = action.child(
                 label(
                     &task.priority,
-                    11.5,
+                    12.0,
                     500.0,
                     priority_color(&task.priority, p),
                 )
-                .w(54.0),
+                .w(58.0),
             );
         }
         if task.assignee != "Unassigned" {
             action = action.child(
-                label(&task.assignee, 11.5, 480.0, p.quiet)
-                    .max_w(96.0)
+                label(&task.assignee, 12.0, 480.0, p.muted())
+                    .max_w(110.0)
                     .truncate(),
             );
         }
@@ -499,7 +521,7 @@ pub(in crate::ui) fn task_from_session(s: &mut State, session: &Session) {
     dialogs::edit_task(s, task, Some(session.id.clone()));
 }
 
-fn task_detail(s: &State, task: &Task, p: &Palette, k: &Kit) -> El {
+fn task_detail(s: &State, task: &Task, p: Paint) -> El {
     let edit = task.clone();
     let launch = task.id.clone();
     let remove = task.id.clone();
@@ -510,24 +532,24 @@ fn task_detail(s: &State, task: &Task, p: &Palette, k: &Kit) -> El {
         .center_y()
         .gap(4.0)
         .child(
-            label(&task.id, 12.0, 600.0, p.quiet)
-                .font(rune::TextStyle::new(12.0, 600.0).mono())
+            label(&task.id, 13.0, 600.0, p.muted())
+                .font(rune::TextStyle::new(13.0, 600.0).mono())
                 .grow(1.0),
         )
         .child(small_action(
-            k,
+            p,
             &icons::CHEVRON_LEFT,
             "Previous task",
             |s, _| shift_task(s, -1),
         ))
         .child(small_action(
-            k,
+            p,
             &icons::CHEVRON_RIGHT,
             "Next task",
             |s, _| shift_task(s, 1),
         ))
         .child(small_action(
-            k,
+            p,
             if s.expanded_task {
                 &icons::COLLAPSE
             } else {
@@ -541,54 +563,43 @@ fn task_detail(s: &State, task: &Task, p: &Palette, k: &Kit) -> El {
             |s, _| s.expanded_task = !s.expanded_task,
         ))
         .child(small_action(
-            k,
+            p,
             &icons::CLOSE,
             "Close task detail",
             |s, _| s.current_task = None,
         ));
 
-    let status_color = s
-        .data
-        .workflows
-        .iter()
-        .find(|state| state.name == task.status)
-        .map_or(p.accent, |state| workflow_color(state, p));
     let mut meta_pills = row()
         .center_y()
         .gap(6.0)
         .scroll_x()
         .child(
-            Badge::new(&task.status)
-                .variant(BadgeVariant::Subtle)
-                .leading(
-                    el().size(7.0, 7.0)
-                        .radius(3.5)
-                        .fill(status_color)
-                        .a11y_hidden(),
-                )
-                .non_live()
-                .build(k),
+            StatusPill::new(&task.status)
+                .tone(Tone::Muted)
+                .dot(true)
+                .build(p)
+                .key("detail-status"),
         )
-        .child(badge(
-            k,
-            &task.priority,
-            match task.priority.as_str() {
-                "Urgent" => BadgeVariant::Danger,
-                "High" => BadgeVariant::Warning,
-                _ => BadgeVariant::Neutral,
-            },
-        ))
-        .child(badge(k, &task.assignee, BadgeVariant::Neutral));
+        .child(
+            StatusPill::new(&task.priority)
+                .tone(match task.priority.as_str() {
+                    "Urgent" => Tone::Danger,
+                    "High" => Tone::Warning,
+                    _ => Tone::Muted,
+                })
+                .build(p),
+        )
+        .child(StatusPill::new(&task.assignee).tone(Tone::Muted).build(p));
     if !task.label.is_empty() {
-        meta_pills = meta_pills.child(badge(k, &task.label, BadgeVariant::Subtle));
+        meta_pills = meta_pills.child(design::pill(p, &task.label, Tone::Neutral));
     }
 
     let mut body = col()
         .key("task-detail-body")
         .w_full()
-        .gap(13.0)
+        .gap(16.0)
         .child(
-            label(&task.title, 20.0, 650.0, p.ink)
+            label(&task.title, 22.0, 650.0, p.text())
                 .key("detail-title")
                 .wrap(),
         )
@@ -600,19 +611,19 @@ fn task_detail(s: &State, task: &Task, p: &Palette, k: &Kit) -> El {
                 .child(
                     Button::new("Start task")
                         .icon(&icons::TERMINAL)
-                        .variant(ButtonVariant::Submit)
-                        .control_size(ControlSize::Small)
+                        .tone(ButtonTone::Primary)
+                        .size(ButtonSize::Regular)
                         .on_press(move |s: &mut State| {
                             s.dialog =
                                 Some(Dialog::new(Form::StartTask(launch.clone()), &["codex", ""]))
                         })
-                        .build(k),
+                        .build(p),
                 )
-                .child(outline_button(k, "Edit", move |s, _| {
+                .child(outline_button(p, "Edit", move |s, _| {
                     dialogs::edit_task(s, edit.clone(), None)
                 }))
                 .child(el().grow(1.0))
-                .child(icon_button(k, &icons::TRASH, "Delete task", move |s, _| {
+                .child(icon_button(p, &icons::TRASH, "Delete task", move |s, _| {
                     s.dialog = Some(Dialog::new(Form::DeleteTask(remove.clone()), &[]))
                 })),
         )
@@ -620,42 +631,40 @@ fn task_detail(s: &State, task: &Task, p: &Palette, k: &Kit) -> El {
 
     if task.blocked {
         body = body.child(
-            Callout::danger()
-                .title("Blocked")
+            Callout::danger("detail-blocked", "Blocked")
                 .description(if task.block_reason.is_empty() {
                     "No blocker reason recorded."
                 } else {
                     &task.block_reason
                 })
-                .build(k)
+                .build(p)
                 .key("detail-blocked"),
         );
     }
     if !task.description.is_empty() {
         body = body.child(
             Markdown::new(task.description.clone())
-                .build(k)
+                .build(p.k)
                 .key("detail-description"),
         );
     }
     if !task.next_action.is_empty() {
         body = body.child(
-            Callout::info()
-                .title("Next action")
+            Callout::info("detail-next-action", "Next action")
                 .description(&task.next_action)
-                .build(k)
+                .build(p)
                 .key("detail-next-action"),
         );
     }
 
-    body = body.child(divider_h(k).key("detail-div-criteria")).child(
+    body = body.child(divider_h(p).key("detail-div-criteria")).child(
         row()
             .key("detail-criteria-header")
             .center_y()
             .gap(5.0)
-            .child(label("Acceptance criteria", 12.5, 650.0, p.ink).grow(1.0))
+            .child(label("Acceptance criteria", 13.0, 650.0, p.text()).grow(1.0))
             .child(small_action(
-                k,
+                p,
                 &icons::PLUS,
                 "Add criterion",
                 move |s, _| s.dialog = Some(Dialog::new(Form::Check(check.clone()), &[""])),
@@ -666,7 +675,7 @@ fn task_detail(s: &State, task: &Task, p: &Palette, k: &Kit) -> El {
     {
         if detail.checks.is_empty() {
             body = body.child(
-                label("No criteria yet.", 12.0, 440.0, p.faint).key("detail-criteria-empty"),
+                label("No criteria yet.", 12.0, 440.0, p.faint()).key("detail-criteria-empty"),
             );
         }
         for item in &detail.checks {
@@ -685,12 +694,12 @@ fn task_detail(s: &State, task: &Task, p: &Palette, k: &Kit) -> El {
                             .on_toggle(move |s: &mut State| {
                                 set_check(s, id.clone(), check.clone(), Some(!done));
                             })
-                            .build(k)
+                            .build(p.k)
                             .grow(1.0)
                             .min_w(0.0),
                     )
                     .child(small_action(
-                        k,
+                        p,
                         &icons::CLOSE,
                         "Remove criterion",
                         move |s, _| set_check(s, remove_id.clone(), remove_check.clone(), None),
@@ -701,15 +710,15 @@ fn task_detail(s: &State, task: &Task, p: &Palette, k: &Kit) -> El {
 
     let link_task = task.id.clone();
     let link_project = task.project_id.clone();
-    body = body.child(divider_h(k).key("detail-div-sessions")).child(
+    body = body.child(divider_h(p).key("detail-div-sessions")).child(
         row()
             .key("detail-sessions-header")
             .w_full()
             .center_y()
             .gap(7.0)
-            .child(label("Agent sessions", 12.5, 650.0, p.ink).grow(1.0))
+            .child(label("Agent sessions", 13.0, 650.0, p.text()).grow(1.0))
             .child(
-                outline_button(k, "Link existing…", move |s, tx| {
+                outline_button(p, "Link existing…", move |s, tx| {
                     let entries: Vec<_> = s
                         .data
                         .sessions
@@ -750,11 +759,11 @@ fn task_detail(s: &State, task: &Task, p: &Palette, k: &Kit) -> El {
         .collect();
     if linked_sessions.is_empty() {
         body = body.child(
-            label("No sessions linked yet.", 12.0, 440.0, p.faint).key("detail-sessions-empty"),
+            label("No sessions linked yet.", 12.0, 440.0, p.faint()).key("detail-sessions-empty"),
         );
     } else {
         for session in linked_sessions {
-            body = body.child(session_row(s, session, false, p, k));
+            body = body.child(session_row(s, session, false, p));
         }
     }
     if let Some(last) = s
@@ -767,7 +776,7 @@ fn task_detail(s: &State, task: &Task, p: &Palette, k: &Kit) -> El {
         let id = last.id.clone();
         let running = last.status == "running";
         body = body.child(
-            outline_button(k, "Continue last session", move |s, _| {
+            outline_button(p, "Continue last session", move |s, _| {
                 if running {
                     s.show_session(id.clone());
                 } else {
@@ -778,7 +787,7 @@ fn task_detail(s: &State, task: &Task, p: &Palette, k: &Kit) -> El {
         );
     }
 
-    body = body.child(divider_h(k).key("detail-div-notes"));
+    body = body.child(divider_h(p).key("detail-div-notes"));
     if let Some((id, detail)) = &s.detail
         && id == &task.id
     {
@@ -788,28 +797,28 @@ fn task_detail(s: &State, task: &Task, p: &Palette, k: &Kit) -> El {
             .arrow_always()
             .arrow_start()
             .grow_header()
-            .trailing(outline_button(k, "Add note", move |s, _| {
+            .trailing(outline_button(p, "Add note", move |s, _| {
                 s.dialog = Some(Dialog::new(Form::Note(note.clone()), &[""]))
             }))
             .on_toggle(|s: &mut State| s.show_task_notes = !s.show_task_notes);
         if detail.notes.is_empty() {
-            notes_panel = notes_panel.child(label("No notes yet.", 12.0, 440.0, p.faint).py(4.0));
+            notes_panel = notes_panel.child(label("No notes yet.", 12.0, 440.0, p.faint()).py(4.0));
         } else {
             for (text, at) in &detail.notes {
                 notes_panel = notes_panel.child(
                     col()
                         .gap(3.0)
-                        .py(6.0)
-                        .px(8.0)
-                        .radius(6.0)
-                        .fill(p.canvas)
-                        .border(1.0, p.rule_subtle)
-                        .child(label(text, 12.5, 420.0, p.ink).wrap())
-                        .child(label(at, 10.5, 440.0, p.faint)),
+                        .py(8.0)
+                        .px(10.0)
+                        .radius(p.m.radii.md)
+                        .fill(p.k.c.bg_base)
+                        .border(1.0, p.k.c.border_weak)
+                        .child(label(text, 12.5, 420.0, p.text()).wrap())
+                        .child(label(at, 10.5, 440.0, p.faint())),
                 );
             }
         }
-        body = body.child(notes_panel.build(k));
+        body = body.child(notes_panel.build(p.k));
 
         let mut activity_panel = Collapsible::new("Activity", s.show_task_activity)
             .key("task-activity-section")
@@ -819,8 +828,8 @@ fn task_detail(s: &State, task: &Task, p: &Palette, k: &Kit) -> El {
             .grow_header()
             .on_toggle(|s: &mut State| s.show_task_activity = !s.show_task_activity);
         if detail.activity.is_empty() {
-            activity_panel =
-                activity_panel.child(label("No activity recorded.", 12.0, 440.0, p.faint).py(4.0));
+            activity_panel = activity_panel
+                .child(label("No activity recorded.", 12.0, 440.0, p.faint()).py(4.0));
         } else {
             for (text, at) in &detail.activity {
                 activity_panel = activity_panel.child(
@@ -828,15 +837,15 @@ fn task_detail(s: &State, task: &Task, p: &Palette, k: &Kit) -> El {
                         .gap(8.0)
                         .py(4.0)
                         .center_y()
-                        .child(label(text, 12.0, 440.0, p.quiet).wrap().grow(1.0))
-                        .child(label(at, 10.0, 440.0, p.faint)),
+                        .child(label(text, 12.0, 440.0, p.muted()).wrap().grow(1.0))
+                        .child(label(at, 10.0, 440.0, p.faint())),
                 );
             }
         }
-        body = body.child(activity_panel.build(k));
+        body = body.child(activity_panel.build(p.k));
     } else {
         body = body.child(row().center_y().child(el().grow(1.0)).child(outline_button(
-            k,
+            p,
             "Add note",
             move |s, _| s.dialog = Some(Dialog::new(Form::Note(note.clone()), &[""])),
         )));
@@ -844,15 +853,15 @@ fn task_detail(s: &State, task: &Task, p: &Palette, k: &Kit) -> El {
 
     col()
         .key("task-detail")
-        .w(if s.expanded_task { 720.0 } else { 440.0 })
+        .w(if s.expanded_task { 780.0 } else { 460.0 })
         .max_w_frac(if s.expanded_task { 0.95 } else { 0.72 })
         .h_full()
-        .gap(12.0)
-        .padding(16.0)
-        .fill(p.surface)
-        .border_sides([0.0, 0.0, 0.0, 1.0], p.rule)
+        .gap(16.0)
+        .padding(p.m.row_px)
+        .fill(p.k.c.layer_01)
+        .border_sides([0.0, 0.0, 0.0, 1.0], p.k.c.border_muted)
         .child(header)
-        .child(divider_h(k))
+        .child(divider_h(p))
         .child(scroll("detail-scroll", body))
 }
 

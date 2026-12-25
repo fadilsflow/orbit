@@ -1,11 +1,16 @@
 import { defineConfig } from "vite-plus";
 
 export default defineConfig({
-  lint: { options: { typeAware: true, typeCheck: true } },
+  lint: {
+    options: { typeAware: true, typeCheck: true },
+    ignorePatterns: ["references/**"],
+  },
   fmt: {
     ignorePatterns: [
       "docs/orbit/RAXZA-Orbit-Tasks-v6.html",
       "docs/orbit/orbit-unified-sidebar.html",
+      "orbit-tabbed-workspace.html",
+      "references/**",
     ],
   },
   test: {
